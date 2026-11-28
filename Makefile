@@ -1,4 +1,6 @@
 ALGO ?= rr
+MIN ?= 2
+MAX ?= 4
 
 .PHONY: clean controleur reseau metriques resultats
 
@@ -6,14 +8,14 @@ clean:
 	sudo mn -c
 
 controleur:
-	bash -c "source ~/ryu-venv/bin/activate && LB_ALGO=$(ALGO) ryu-manager lb.py"
+	bash -c "source ~/ryu-venv/bin/activate && LB_ALGO=$(ALGO) LB_MIN=$(MIN) LB_MAX=$(MAX) ryu-manager lb.py"
 
 reseau:
 	mkdir -p logs
 	sudo python3 topo.py
 
 metriques:
-	curl -s localhost:8000/metrics | grep lb_server
+	curl -s localhost:8000/metrics | grep lb_
 
 resultats:
-	tail -qn1 logs/*.log
+	tail -qn1 logs/h*.log
