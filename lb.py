@@ -5,6 +5,8 @@
   et installe deux regles : aller (VIP -> serveur) et retour (serveur -> VIP).
 - Persistance : une connexion deja attribuee garde toujours le meme serveur.
 - Surveillance toutes les 2 s, metriques Prometheus sur http://localhost:8000/metrics
+- Auto-scaling : demarre avec MIN_ACTIVE serveurs actifs, en ajoute un quand la
+  charge moyenne depasse 80 %, en retire un apres 10 s sous 20 %.
 - LB_ALGO=rr (Round-Robin, defaut) ou LB_ALGO=least (le moins charge)
 """
 import os
@@ -32,9 +34,19 @@ IDLE_TIMEOUT = 10                       # regle effacee apres 10 s sans trafic
 SESSION_TTL = 30                        # duree de memoire d'une connexion (s)
 MONITOR_INTERVAL = 2                    # secondes entre deux mesures
 
+# ---------- auto-scaling ----------
+MIN_ACTIVE = 2                          # serveurs actifs au demarrage (minimum)
+CAPACITY_MBPS = 10.0                    # capacite d'un serveur (lien 10 Mbit/s)
+SCALE_UP = 0.80                         # au-dessus de 80 % : on ajoute un serveur
+SCALE_DOWN = 0.20                       # en dessous de 20 % ...
+DOWN_DELAY = 10                         # ... pendant 10 s : on en retire un
+COOLDOWN = 4                            # delai minimum entre deux decisions (s)
+
 M_MBPS = Gauge('lb_server_throughput_mbps', 'Debit par serveur (Mbit/s)', ['server'])
 M_CONN = Gauge('lb_server_active_connections', 'Connexions actives par serveur', ['server'])
 M_REQ = Counter('lb_requests_total', 'Connexions attribuees a chaque serveur', ['server'])
+M_ACTIVE = Gauge('lb_active_servers', 'Nombre de serveurs actifs (auto-scaling)')
+M_UTIL = Gauge('lb_utilization', 'Charge moyenne des serveurs actifs (0 a 1)')
 
 
 class LoadBalancer(app_manager.RyuApp):
@@ -48,9 +60,15 @@ class LoadBalancer(app_manager.RyuApp):
         self.prev_bytes = {}
         self.sessions = {}              # (ip client, port client) -> (serveur, heure)
         self.load = {s['name']: {'mbps': 0.0, 'conn': 0} for s in SERVERS}
+        self.active = MIN_ACTIVE        # nombre de serveurs actifs
+        self.util = 0.0
+        self.last_scale = 0.0
+        self.low_since = None
+        M_ACTIVE.set(self.active)
         hub.spawn(self.serve_metrics)
         hub.spawn(self.monitor)
-        self.logger.info("Load balancer demarre, algorithme : %s, metriques sur :8000", ALGO)
+        self.logger.info("Load balancer demarre, algorithme : %s, %d serveurs actifs sur %d, "
+                         "metriques sur :8000", ALGO, self.active, N_SERVEURS)
 
     def serve_metrics(self):
         """Publie les metriques Prometheus sur le port 8000 (serveur web de Ryu)."""
@@ -116,12 +134,13 @@ class LoadBalancer(app_manager.RyuApp):
         rep.serialize()
         self.send_packet(dp, ofp.OFPP_CONTROLLER, [parser.OFPActionOutput(in_port)], rep.data)
 
-    # ---------- choix du serveur ----------
+    # ---------- choix du serveur (parmi les serveurs actifs) ----------
     def choose_server(self):
+        pool = SERVERS[:self.active]
         if ALGO == 'least':
-            return min(SERVERS, key=lambda s: (self.load[s['name']]['conn'],
-                                               self.load[s['name']]['mbps']))
-        srv = SERVERS[self.rr_index % len(SERVERS)]
+            return min(pool, key=lambda s: (self.load[s['name']]['conn'],
+                                            self.load[s['name']]['mbps']))
+        srv = pool[self.rr_index % len(pool)]
         self.rr_index += 1
         return srv
 
@@ -137,8 +156,8 @@ class LoadBalancer(app_manager.RyuApp):
             srv = self.choose_server()  # nouvelle connexion : on choisit
             self.load[srv['name']]['conn'] += 1
             M_REQ.labels(server=srv['name']).inc()
-            self.logger.info("%s:%s -> VIP  ==>  %s  [%s]", ip_pkt.src, tcp_pkt.src_port,
-                             srv['name'], ALGO)
+            self.logger.info("%s:%s -> VIP  ==>  %s  [%s, %d actifs]", ip_pkt.src,
+                             tcp_pkt.src_port, srv['name'], ALGO, self.active)
         self.sessions[key] = (srv, now)
         idx = SERVERS.index(srv)
 
@@ -169,6 +188,35 @@ class LoadBalancer(app_manager.RyuApp):
                                                  eth_src=eth.src), actions)
         self.send_packet(dp, in_port, actions, data)
 
+    # ---------- auto-scaling ----------
+    def autoscale(self):
+        pool = SERVERS[:self.active]
+        self.util = sum(self.load[s['name']]['mbps'] for s in pool) / (len(pool) * CAPACITY_MBPS)
+        M_UTIL.set(self.util)
+        now = time.time()
+        if now - self.last_scale < COOLDOWN:
+            return
+
+        if self.util > SCALE_UP and self.active < N_SERVEURS:
+            self.active += 1
+            self.last_scale = now
+            self.low_since = None
+            self.logger.info(">>> AUTO-SCALING : charge %.0f %% -> ajout de %s (%d actifs)",
+                             self.util * 100, SERVERS[self.active - 1]['name'], self.active)
+        elif self.util < SCALE_DOWN and self.active > MIN_ACTIVE:
+            if self.low_since is None:
+                self.low_since = now
+            elif now - self.low_since >= DOWN_DELAY:
+                removed = SERVERS[self.active - 1]['name']
+                self.active -= 1
+                self.last_scale = now
+                self.low_since = None
+                self.logger.info("<<< AUTO-SCALING : charge %.0f %% -> retrait de %s (%d actifs)",
+                                 self.util * 100, removed, self.active)
+        else:
+            self.low_since = None
+        M_ACTIVE.set(self.active)
+
     # ---------- surveillance ----------
     def monitor(self):
         while True:
@@ -198,6 +246,7 @@ class LoadBalancer(app_manager.RyuApp):
             mbps = (total - prev) * 8 / MONITOR_INTERVAL / 1e6
             self.load[name]['mbps'] = mbps
             M_MBPS.labels(server=name).set(mbps)
+        self.autoscale()
 
     @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
     def flow_stats_reply(self, ev):
@@ -211,5 +260,6 @@ class LoadBalancer(app_manager.RyuApp):
             self.load[name]['conn'] = n
             M_CONN.labels(server=name).set(n)
         if any(v['conn'] or v['mbps'] > 0.01 for v in self.load.values()):
-            self.logger.info("Charge : " + " | ".join(
-                f"{n} {v['mbps']:5.2f} Mbit/s {v['conn']} cx" for n, v in self.load.items()))
+            self.logger.info("[%d actifs, charge %3.0f %%] " % (self.active, self.util * 100) +
+                             " | ".join(f"{n} {v['mbps']:5.2f} Mbit/s {v['conn']} cx"
+                                        for n, v in self.load.items()))
