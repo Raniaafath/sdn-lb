@@ -20,7 +20,7 @@ from ryu.lib import hub
 from ryu.lib.packet import packet, ethernet, ether_types, arp, ipv4, tcp, in_proto
 from prometheus_client import make_wsgi_app, Gauge, Counter
 
-N_SERVEURS = 4                          # meme valeur que dans topo.py
+N_SERVEURS = int(os.environ.get('LB_MAX', 4))                          # meme valeur que dans topo.py
 ALGO = os.environ.get('LB_ALGO', 'rr')
 VIP = '10.0.0.100'
 VMAC = '00:00:00:00:00:64'              # adresse MAC "virtuelle" de la VIP
@@ -35,7 +35,7 @@ SESSION_TTL = 30                        # duree de memoire d'une connexion (s)
 MONITOR_INTERVAL = 2                    # secondes entre deux mesures
 
 # ---------- auto-scaling ----------
-MIN_ACTIVE = 2                          # serveurs actifs au demarrage (minimum)
+MIN_ACTIVE = int(os.environ.get('LB_MIN', 2))   # serveurs actifs au demarrage
 CAPACITY_MBPS = 10.0                    # capacite d'un serveur (lien 10 Mbit/s)
 SCALE_UP = 0.80                         # au-dessus de 80 % : on ajoute un serveur
 SCALE_DOWN = 0.20                       # en dessous de 20 % ...
