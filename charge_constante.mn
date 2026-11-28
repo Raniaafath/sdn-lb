@@ -1,0 +1,6 @@
+h1 iperf -c 10.0.0.100 -t 30 -i 5 > logs/h1.log &
+h2 iperf -c 10.0.0.100 -t 30 -i 5 > logs/h2.log &
+h3 iperf -c 10.0.0.100 -t 30 -i 5 > logs/h3.log &
+h4 iperf -c 10.0.0.100 -t 30 -i 5 > logs/h4.log &
+h5 iperf -c 10.0.0.100 -t 30 -i 5 > logs/h5.log &
+h6 iperf -c 10.0.0.100 -t 30 -i 5 > logs/h6.log &
