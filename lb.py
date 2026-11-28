@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Load balancer SDN (Ryu, OpenFlow 1.3) pour la topologie en arbre de topo.py.
+- VIP 10.0.0.100 ; s1, s2, s3 envoient le trafic vers la VIP en direction de s4.
+- Sur s4, au 1er paquet de chaque connexion TCP, le controleur choisit un serveur
+  et installe deux regles : aller (VIP -> serveur) et retour (serveur -> VIP).
+- Persistance : une connexion deja attribuee garde toujours le meme serveur.
+- Surveillance toutes les 2 s, metriques Prometheus sur http://localhost:8000/metrics
+- LB_ALGO=rr (Round-Robin, defaut) ou LB_ALGO=least (le moins charge)
+"""
+import os
+import time
+
+from ryu.base import app_manager
+from ryu.controller import ofp_event
+from ryu.controller.handler import CONFIG_DISPATCHER, MAIN_DISPATCHER, set_ev_cls
+from ryu.ofproto import ofproto_v1_3
+from ryu.lib import hub
+from ryu.lib.packet import packet, ethernet, ether_types, arp, ipv4, tcp, in_proto
+from prometheus_client import make_wsgi_app, Gauge, Counter
+
+N_SERVEURS = 4                          # meme valeur que dans topo.py
+ALGO = os.environ.get('LB_ALGO', 'rr')
+VIP = '10.0.0.100'
+VMAC = '00:00:00:00:00:64'              # adresse MAC "virtuelle" de la VIP
+SERVER_SWITCH = 4                       # s4 porte les serveurs
+UPLINK = 1                              # port de s4 vers le coeur s1
+SERVERS = [{'name': f'srv{i}', 'ip': f'10.0.0.{10 + i}',
+            'mac': f'00:00:00:00:01:{i:02x}', 'port': i + 1}
+           for i in range(1, N_SERVEURS + 1)]
+VIP_PATH = {1: 3, 2: 1, 3: 1}           # switch -> port vers s4
+IDLE_TIMEOUT = 10                       # regle effacee apres 10 s sans trafic
+SESSION_TTL = 30                        # duree de memoire d'une connexion (s)
+MONITOR_INTERVAL = 2                    # secondes entre deux mesures
+
+M_MBPS = Gauge('lb_server_throughput_mbps', 'Debit par serveur (Mbit/s)', ['server'])
+M_CONN = Gauge('lb_server_active_connections', 'Connexions actives par serveur', ['server'])
+M_REQ = Counter('lb_requests_total', 'Connexions attribuees a chaque serveur', ['server'])
+
+
+class LoadBalancer(app_manager.RyuApp):
+    OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.mac_to_port = {}
+        self.datapaths = {}
+        self.rr_index = 0
+        self.prev_bytes = {}
+        self.sessions = {}              # (ip client, port client) -> (serveur, heure)
+        self.load = {s['name']: {'mbps': 0.0, 'conn': 0} for s in SERVERS}
+        hub.spawn(self.serve_metrics)
+        hub.spawn(self.monitor)
+        self.logger.info("Load balancer demarre, algorithme : %s, metriques sur :8000", ALGO)
+
+    def serve_metrics(self):
+        """Publie les metriques Prometheus sur le port 8000 (serveur web de Ryu)."""
+        hub.WSGIServer(('0.0.0.0', 8000), make_wsgi_app()).serve_forever()
+
+    # ---------- outils ----------
+    def add_flow(self, dp, priority, match, actions, idle=0, cookie=0):
+        parser, ofp = dp.ofproto_parser, dp.ofproto
+        inst = [parser.OFPInstructionActions(ofp.OFPIT_APPLY_ACTIONS, actions)]
+        dp.send_msg(parser.OFPFlowMod(datapath=dp, priority=priority, match=match,
+                                      instructions=inst, idle_timeout=idle, cookie=cookie))
+
+    def send_packet(self, dp, in_port, actions, data):
+        parser, ofp = dp.ofproto_parser, dp.ofproto
+        dp.send_msg(parser.OFPPacketOut(datapath=dp, buffer_id=ofp.OFP_NO_BUFFER,
+                                        in_port=in_port, actions=actions, data=data))
+
+    # ---------- connexion d'un switch ----------
+    @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
+    def switch_features(self, ev):
+        dp = ev.msg.datapath
+        parser, ofp = dp.ofproto_parser, dp.ofproto
+        self.datapaths[dp.id] = dp
+        self.add_flow(dp, 0, parser.OFPMatch(),
+                      [parser.OFPActionOutput(ofp.OFPP_CONTROLLER, ofp.OFPCML_NO_BUFFER)])
+        if dp.id in VIP_PATH:   # s1, s2, s3 : trafic vers la VIP -> direction s4
+            self.add_flow(dp, 20, parser.OFPMatch(eth_type=ether_types.ETH_TYPE_IP, ipv4_dst=VIP),
+                          [parser.OFPActionOutput(VIP_PATH[dp.id])])
+        self.logger.info("Switch s%s connecte", dp.id)
+
+    # ---------- paquet recu par le controleur ----------
+    @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
+    def packet_in(self, ev):
+        msg = ev.msg
+        dp = msg.datapath
+        in_port = msg.match['in_port']
+        pkt = packet.Packet(msg.data)
+        eth = pkt.get_protocol(ethernet.ethernet)
+        if eth.ethertype == ether_types.ETH_TYPE_LLDP:
+            return
+        self.mac_to_port.setdefault(dp.id, {})[eth.src] = in_port
+
+        arp_pkt = pkt.get_protocol(arp.arp)
+        if arp_pkt and arp_pkt.opcode == arp.ARP_REQUEST and arp_pkt.dst_ip == VIP:
+            self.reply_arp(dp, in_port, arp_pkt)
+            return
+
+        ip_pkt = pkt.get_protocol(ipv4.ipv4)
+        tcp_pkt = pkt.get_protocol(tcp.tcp)
+        if ip_pkt and tcp_pkt and ip_pkt.dst == VIP and dp.id == SERVER_SWITCH:
+            self.balance(dp, in_port, ip_pkt, tcp_pkt, msg.data)
+            return
+
+        self.learning_switch(dp, in_port, eth, msg.data)
+
+    def reply_arp(self, dp, in_port, req):
+        parser, ofp = dp.ofproto_parser, dp.ofproto
+        rep = packet.Packet()
+        rep.add_protocol(ethernet.ethernet(ethertype=ether_types.ETH_TYPE_ARP,
+                                           dst=req.src_mac, src=VMAC))
+        rep.add_protocol(arp.arp(opcode=arp.ARP_REPLY, src_mac=VMAC, src_ip=VIP,
+                                 dst_mac=req.src_mac, dst_ip=req.src_ip))
+        rep.serialize()
+        self.send_packet(dp, ofp.OFPP_CONTROLLER, [parser.OFPActionOutput(in_port)], rep.data)
+
+    # ---------- choix du serveur ----------
+    def choose_server(self):
+        if ALGO == 'least':
+            return min(SERVERS, key=lambda s: (self.load[s['name']]['conn'],
+                                               self.load[s['name']]['mbps']))
+        srv = SERVERS[self.rr_index % len(SERVERS)]
+        self.rr_index += 1
+        return srv
+
+    def balance(self, dp, in_port, ip_pkt, tcp_pkt, data):
+        parser = dp.ofproto_parser
+        key = (ip_pkt.src, tcp_pkt.src_port)
+        now = time.time()
+        known = self.sessions.get(key)
+
+        if known and now - known[1] < SESSION_TTL:
+            srv = known[0]              # connexion deja connue : meme serveur
+        else:
+            srv = self.choose_server()  # nouvelle connexion : on choisit
+            self.load[srv['name']]['conn'] += 1
+            M_REQ.labels(server=srv['name']).inc()
+            self.logger.info("%s:%s -> VIP  ==>  %s  [%s]", ip_pkt.src, tcp_pkt.src_port,
+                             srv['name'], ALGO)
+        self.sessions[key] = (srv, now)
+        idx = SERVERS.index(srv)
+
+        match_fwd = parser.OFPMatch(in_port=in_port, eth_type=ether_types.ETH_TYPE_IP,
+                                    ip_proto=in_proto.IPPROTO_TCP, ipv4_src=ip_pkt.src,
+                                    ipv4_dst=VIP, tcp_src=tcp_pkt.src_port)
+        act_fwd = [parser.OFPActionSetField(eth_dst=srv['mac']),
+                   parser.OFPActionSetField(ipv4_dst=srv['ip']),
+                   parser.OFPActionOutput(srv['port'])]
+
+        match_rev = parser.OFPMatch(in_port=srv['port'], eth_type=ether_types.ETH_TYPE_IP,
+                                    ip_proto=in_proto.IPPROTO_TCP, ipv4_src=srv['ip'],
+                                    ipv4_dst=ip_pkt.src, tcp_dst=tcp_pkt.src_port)
+        act_rev = [parser.OFPActionSetField(eth_src=VMAC),
+                   parser.OFPActionSetField(ipv4_src=VIP),
+                   parser.OFPActionOutput(UPLINK)]
+
+        self.add_flow(dp, 10, match_rev, act_rev, idle=IDLE_TIMEOUT)
+        self.add_flow(dp, 10, match_fwd, act_fwd, idle=IDLE_TIMEOUT, cookie=idx + 1)
+        self.send_packet(dp, in_port, act_fwd, data)
+
+    def learning_switch(self, dp, in_port, eth, data):
+        parser, ofp = dp.ofproto_parser, dp.ofproto
+        out_port = self.mac_to_port[dp.id].get(eth.dst, ofp.OFPP_FLOOD)
+        actions = [parser.OFPActionOutput(out_port)]
+        if out_port != ofp.OFPP_FLOOD:
+            self.add_flow(dp, 1, parser.OFPMatch(in_port=in_port, eth_dst=eth.dst,
+                                                 eth_src=eth.src), actions)
+        self.send_packet(dp, in_port, actions, data)
+
+    # ---------- surveillance ----------
+    def monitor(self):
+        while True:
+            dp = self.datapaths.get(SERVER_SWITCH)
+            if dp is not None:
+                parser, ofp = dp.ofproto_parser, dp.ofproto
+                dp.send_msg(parser.OFPPortStatsRequest(dp, 0, ofp.OFPP_ANY))
+                dp.send_msg(parser.OFPFlowStatsRequest(dp))
+            # on oublie les connexions trop anciennes
+            now = time.time()
+            for k in [k for k, v in self.sessions.items() if now - v[1] > SESSION_TTL]:
+                del self.sessions[k]
+            hub.sleep(MONITOR_INTERVAL)
+
+    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+    def port_stats_reply(self, ev):
+        if ev.msg.datapath.id != SERVER_SWITCH:
+            return
+        by_port = {s['port']: s['name'] for s in SERVERS}
+        for st in ev.msg.body:
+            name = by_port.get(st.port_no)
+            if name is None:
+                continue
+            total = st.rx_bytes + st.tx_bytes
+            prev = self.prev_bytes.get(st.port_no, total)
+            self.prev_bytes[st.port_no] = total
+            mbps = (total - prev) * 8 / MONITOR_INTERVAL / 1e6
+            self.load[name]['mbps'] = mbps
+            M_MBPS.labels(server=name).set(mbps)
+
+    @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
+    def flow_stats_reply(self, ev):
+        if ev.msg.datapath.id != SERVER_SWITCH:
+            return
+        counts = {s['name']: 0 for s in SERVERS}
+        for st in ev.msg.body:
+            if st.priority == 10 and 1 <= st.cookie <= len(SERVERS):
+                counts[SERVERS[st.cookie - 1]['name']] += 1
+        for name, n in counts.items():
+            self.load[name]['conn'] = n
+            M_CONN.labels(server=name).set(n)
+        if any(v['conn'] or v['mbps'] > 0.01 for v in self.load.values()):
+            self.logger.info("Charge : " + " | ".join(
+                f"{n} {v['mbps']:5.2f} Mbit/s {v['conn']} cx" for n, v in self.load.items()))
