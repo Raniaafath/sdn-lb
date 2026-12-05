@@ -361,6 +361,1913 @@
       }
     },
     {
+      "id": 23,
+      "type": "row",
+      "title": "Load balancing",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "canvas",
+      "title": "Schema du load balancer",
+      "description": "Couleur du serveur : gris = en reserve, vert = actif. Voyant : vert = health check UP, rouge = DOWN. Le voyant clignote plus vite quand le debit monte. Fleche plus epaisse = plus de connexions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 16,
+        "h": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_throughput_mbps",
+          "legendFormat": "{{server}} debit",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_active_connections",
+          "legendFormat": "{{server}} cx",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_in_pool",
+          "legendFormat": "{{server}} actif",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_up",
+          "legendFormat": "{{server}} up",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_active_servers",
+          "legendFormat": "actifs",
+          "refId": "E"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_info",
+          "legendFormat": "",
+          "refId": "F",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* debit"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "Mbits"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 6
+                    },
+                    {
+                      "color": "red",
+                      "value": 8
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* actif"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "en reserve",
+                        "color": "#555555"
+                      },
+                      "1": {
+                        "text": "actif",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#555555",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* up"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "DOWN",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "UP",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* cx"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: connexions"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 6
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "zoomToContent": true,
+        "infinitePan": false,
+        "tooltip": {
+          "mode": "none"
+        },
+        "root": {
+          "type": "frame",
+          "name": "root",
+          "elements": [
+            {
+              "type": "rectangle",
+              "name": "clients",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Clients h1 a h6"
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 16,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 10,
+                "top": 125,
+                "width": 150,
+                "height": 80,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "#3d3d3d"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "#8e8e8e"
+                },
+                "width": 2,
+                "radius": 6
+              },
+              "connections": [
+                {
+                  "source": {
+                    "x": 1,
+                    "y": 0.0
+                  },
+                  "target": {
+                    "x": -1,
+                    "y": 0
+                  },
+                  "targetName": "vip",
+                  "path": "straight",
+                  "color": {
+                    "fixed": "#5794f2"
+                  },
+                  "size": {
+                    "fixed": 3,
+                    "min": 1,
+                    "max": 10
+                  },
+                  "direction": "forward"
+                }
+              ]
+            },
+            {
+              "type": "rectangle",
+              "name": "vip",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "VIP 10.0.0.100"
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 20,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 230,
+                "top": 105,
+                "width": 210,
+                "height": 75,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "#1f60c4"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "#5794f2"
+                },
+                "width": 2,
+                "radius": 6
+              },
+              "connections": [
+                {
+                  "source": {
+                    "x": 1,
+                    "y": 0.19999999999999996
+                  },
+                  "target": {
+                    "x": -1,
+                    "y": 0
+                  },
+                  "targetName": "srv1-icone",
+                  "path": "straight",
+                  "color": {
+                    "field": "srv1 actif",
+                    "fixed": "#808080"
+                  },
+                  "size": {
+                    "field": "srv1 cx",
+                    "fixed": 2,
+                    "min": 2,
+                    "max": 8
+                  },
+                  "direction": "forward"
+                },
+                {
+                  "source": {
+                    "x": 1,
+                    "y": -0.20000000000000007
+                  },
+                  "target": {
+                    "x": -1,
+                    "y": 0
+                  },
+                  "targetName": "srv2-icone",
+                  "path": "straight",
+                  "color": {
+                    "field": "srv2 actif",
+                    "fixed": "#808080"
+                  },
+                  "size": {
+                    "field": "srv2 cx",
+                    "fixed": 2,
+                    "min": 2,
+                    "max": 8
+                  },
+                  "direction": "forward"
+                },
+                {
+                  "source": {
+                    "x": 1,
+                    "y": -0.6000000000000002
+                  },
+                  "target": {
+                    "x": -1,
+                    "y": 0
+                  },
+                  "targetName": "srv3-icone",
+                  "path": "straight",
+                  "color": {
+                    "field": "srv3 actif",
+                    "fixed": "#808080"
+                  },
+                  "size": {
+                    "field": "srv3 cx",
+                    "fixed": 2,
+                    "min": 2,
+                    "max": 8
+                  },
+                  "direction": "forward"
+                },
+                {
+                  "source": {
+                    "x": 1,
+                    "y": -1.0
+                  },
+                  "target": {
+                    "x": -1,
+                    "y": 0
+                  },
+                  "targetName": "srv4-icone",
+                  "path": "straight",
+                  "color": {
+                    "field": "srv4 actif",
+                    "fixed": "#808080"
+                  },
+                  "size": {
+                    "field": "srv4 cx",
+                    "fixed": 2,
+                    "min": 2,
+                    "max": 8
+                  },
+                  "direction": "forward"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "name": "lab-algo",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Algorithme"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 13,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 230,
+                "top": 192,
+                "width": 110,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "val-algo",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "algo",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 14,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 340,
+                "top": 192,
+                "width": 100,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "text",
+              "name": "lab-prediction",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Prediction"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 13,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 230,
+                "top": 220,
+                "width": 110,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "val-prediction",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "prediction",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 14,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 340,
+                "top": 220,
+                "width": 100,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "text",
+              "name": "lab-actifs",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Serveurs actifs"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 13,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 230,
+                "top": 248,
+                "width": 110,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "val-actifs",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "actifs",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 14,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 340,
+                "top": 248,
+                "width": 100,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "server",
+              "name": "srv1-icone",
+              "config": {
+                "type": "Single",
+                "statusColor": {
+                  "field": "srv1 actif",
+                  "fixed": "#808080"
+                },
+                "bulbColor": {
+                  "field": "srv1 up",
+                  "fixed": "#808080"
+                },
+                "blinkRate": {
+                  "field": "srv1 debit",
+                  "fixed": 0,
+                  "min": 0,
+                  "max": 4
+                }
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 590,
+                "top": 8,
+                "width": 55,
+                "height": 66,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv1-nom",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "srv1"
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 16,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 12,
+                "width": 90,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv1-ip",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "10.0.0.11"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 12,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 44,
+                "width": 90,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv1-etat",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv1 actif",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 12,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv1 actif",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv1-sante",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv1 up",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 44,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv1 up",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv1-debit",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv1 debit",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 12,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv1 debit",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv1-cx",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv1 cx",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 44,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "#2c3235"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "server",
+              "name": "srv2-icone",
+              "config": {
+                "type": "Single",
+                "statusColor": {
+                  "field": "srv2 actif",
+                  "fixed": "#808080"
+                },
+                "bulbColor": {
+                  "field": "srv2 up",
+                  "fixed": "#808080"
+                },
+                "blinkRate": {
+                  "field": "srv2 debit",
+                  "fixed": 0,
+                  "min": 0,
+                  "max": 4
+                }
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 590,
+                "top": 88,
+                "width": 55,
+                "height": 66,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv2-nom",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "srv2"
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 16,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 92,
+                "width": 90,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv2-ip",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "10.0.0.12"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 12,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 124,
+                "width": 90,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv2-etat",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv2 actif",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 92,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv2 actif",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv2-sante",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv2 up",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 124,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv2 up",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv2-debit",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv2 debit",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 92,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv2 debit",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv2-cx",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv2 cx",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 124,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "#2c3235"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "server",
+              "name": "srv3-icone",
+              "config": {
+                "type": "Single",
+                "statusColor": {
+                  "field": "srv3 actif",
+                  "fixed": "#808080"
+                },
+                "bulbColor": {
+                  "field": "srv3 up",
+                  "fixed": "#808080"
+                },
+                "blinkRate": {
+                  "field": "srv3 debit",
+                  "fixed": 0,
+                  "min": 0,
+                  "max": 4
+                }
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 590,
+                "top": 168,
+                "width": 55,
+                "height": 66,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv3-nom",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "srv3"
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 16,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 172,
+                "width": 90,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv3-ip",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "10.0.0.13"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 12,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 204,
+                "width": 90,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv3-etat",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv3 actif",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 172,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv3 actif",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv3-sante",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv3 up",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 204,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv3 up",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv3-debit",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv3 debit",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 172,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv3 debit",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv3-cx",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv3 cx",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 204,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "#2c3235"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "server",
+              "name": "srv4-icone",
+              "config": {
+                "type": "Single",
+                "statusColor": {
+                  "field": "srv4 actif",
+                  "fixed": "#808080"
+                },
+                "bulbColor": {
+                  "field": "srv4 up",
+                  "fixed": "#808080"
+                },
+                "blinkRate": {
+                  "field": "srv4 debit",
+                  "fixed": 0,
+                  "min": 0,
+                  "max": 4
+                }
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 590,
+                "top": 248,
+                "width": 55,
+                "height": 66,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv4-nom",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "srv4"
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 16,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 252,
+                "width": 90,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "text",
+              "name": "srv4-ip",
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "10.0.0.14"
+                },
+                "color": {
+                  "fixed": "#bbbbbb"
+                },
+                "size": 12,
+                "align": "left",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 650,
+                "top": 284,
+                "width": 90,
+                "height": 26,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv4-etat",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv4 actif",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 252,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv4 actif",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv4-sante",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv4 up",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 740,
+                "top": 284,
+                "width": 100,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv4 up",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv4-debit",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv4 debit",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 252,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "field": "srv4 debit",
+                  "fixed": "#444444"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            },
+            {
+              "type": "rectangle",
+              "name": "srv4-cx",
+              "config": {
+                "text": {
+                  "mode": "field",
+                  "field": "srv4 cx",
+                  "fixed": ""
+                },
+                "color": {
+                  "fixed": "#ffffff"
+                },
+                "size": 13,
+                "align": "center",
+                "valign": "middle"
+              },
+              "constraint": {
+                "horizontal": "left",
+                "vertical": "top"
+              },
+              "placement": {
+                "left": 850,
+                "top": 284,
+                "width": 140,
+                "height": 28,
+                "rotation": 0
+              },
+              "background": {
+                "color": {
+                  "fixed": "#2c3235"
+                }
+              },
+              "border": {
+                "color": {
+                  "fixed": "transparent"
+                },
+                "width": 0,
+                "radius": 6
+              }
+            }
+          ],
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "border": {
+            "color": {
+              "fixed": "transparent"
+            }
+          },
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          }
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "piechart",
+      "title": "Repartition des connexions",
+      "description": "Nouvelles connexions attribuees a chaque serveur sur la periode affichee (Round-Robin : parts egales entre serveurs actifs)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (server) (increase(lb_requests_total[$__range]))",
+          "legendFormat": "{{server}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "displayLabels": [
+          "percent"
+        ],
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
       "id": 7,
       "type": "stat",
       "title": "Decisions d'auto-scaling",
@@ -428,7 +2335,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 18,
         "w": 24,
         "h": 1
       },
@@ -445,7 +2352,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 19,
         "w": 12,
         "h": 9
       },
@@ -501,7 +2408,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 6,
+        "y": 19,
         "w": 12,
         "h": 9
       },
@@ -589,7 +2496,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 28,
         "w": 12,
         "h": 7
       },
@@ -669,7 +2576,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 28,
         "w": 12,
         "h": 7
       },
@@ -708,7 +2615,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 35,
         "w": 24,
         "h": 1
       },
@@ -725,7 +2632,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 36,
         "w": 12,
         "h": 7
       },
@@ -789,7 +2696,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 23,
+        "y": 36,
         "w": 12,
         "h": 7
       },
@@ -829,7 +2736,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 43,
         "w": 12,
         "h": 7
       },
@@ -869,7 +2776,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 43,
         "w": 12,
         "h": 7
       },
@@ -905,7 +2812,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 50,
         "w": 24,
         "h": 1
       },
@@ -922,7 +2829,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 51,
         "w": 12,
         "h": 7
       },
@@ -962,7 +2869,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 38,
+        "y": 51,
         "w": 12,
         "h": 7
       },

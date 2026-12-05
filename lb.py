@@ -65,6 +65,9 @@ M_REQ = Counter('lb_requests_total', 'Connexions attribuees a chaque serveur', [
 M_ACTIVE = Gauge('lb_active_servers', 'Nombre de serveurs actifs (auto-scaling)')
 M_UTIL = Gauge('lb_utilization', 'Charge moyenne des serveurs actifs (0 a 1)')
 M_PRED = Gauge('lb_predicted_utilization', 'Charge prevue dans HORIZON s (0 a 1)')
+M_POOL = Gauge('lb_server_in_pool', '1 = serveur actif (utilise par le load balancer), 0 = en reserve',
+               ['server'])
+M_INFO = Gauge('lb_info', 'Configuration du load balancer', ['algo', 'prediction'])
 M_MAX = Gauge('lb_max_servers', 'Nombre maximum de serveurs (LB_MAX)')
 M_CAP = Gauge('lb_server_capacity_mbps', "Capacite d'un serveur (Mbit/s)")
 # pertes de paquets, lues dans les statistiques de port OpenFlow de s4
@@ -87,6 +90,8 @@ M_SCALE = Counter('lb_scaling_decisions_total', "Decisions d'auto-scaling",
 
 # on cree les series a 0 des le depart (sinon elles n'apparaissent qu'au 1er evenement)
 M_MAX.set(N_SERVEURS)
+M_INFO.labels(algo={'rr': 'Round-Robin', 'least': 'moins charge'}.get(ALGO, ALGO),
+              prediction='oui' if PREDICT else 'non').set(1)
 M_CAP.set(CAPACITY_MBPS)
 for _s in SERVERS:
     for _d in ('rx', 'tx'):
@@ -117,7 +122,7 @@ class LoadBalancer(app_manager.RyuApp):
         self.history = deque(maxlen=HISTORY)   # (heure, debit total en Mbit/s)
         self.last_scale = 0.0
         self.low_since = None
-        M_ACTIVE.set(self.active)
+        self.publish_pool()
         hub.spawn(self.serve_metrics)
         hub.spawn(self.monitor)
         for srv in SERVERS:
@@ -300,7 +305,12 @@ class LoadBalancer(app_manager.RyuApp):
                                  time.strftime('%H:%M:%S'), self.util * 100, removed, self.active)
         else:
             self.low_since = None
+        self.publish_pool()
+
+    def publish_pool(self):
         M_ACTIVE.set(self.active)
+        for i, srv in enumerate(SERVERS):
+            M_POOL.labels(server=srv['name']).set(1 if i < self.active else 0)
 
     # ---------- health check HTTP ----------
     def health_check(self, srv):
