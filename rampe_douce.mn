@@ -1,0 +1,11 @@
+h1 iperf -c 10.0.0.100 -b 5M -t 50 -i 5 > logs/h1.log &
+sh sleep 4
+h2 iperf -c 10.0.0.100 -b 5M -t 46 -i 5 > logs/h2.log &
+sh sleep 4
+h3 iperf -c 10.0.0.100 -b 5M -t 42 -i 5 > logs/h3.log &
+sh sleep 4
+h4 iperf -c 10.0.0.100 -b 5M -t 38 -i 5 > logs/h4.log &
+sh sleep 4
+h5 iperf -c 10.0.0.100 -b 5M -t 34 -i 5 > logs/h5.log &
+sh sleep 4
+h6 iperf -c 10.0.0.100 -b 5M -t 30 -i 5 > logs/h6.log &

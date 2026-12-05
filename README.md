@@ -56,6 +56,7 @@ Options :
 ```bash
 make controleur ALGO=least   # choisir le serveur le moins chargé
 make controleur MAX=2        # 2 serveurs seulement (sans auto-scaling)
+make controleur PREDICT=1    # auto-scaling prédictif (IA)
 ```
 
 ## Les tests de charge
@@ -64,6 +65,7 @@ make controleur MAX=2        # 2 serveurs seulement (sans auto-scaling)
 | --- | --- |
 | `charge_constante.mn` | 6 clients envoient en même temps pendant 30 s |
 | `rampe.mn` | Un client de plus toutes les 5 s, pendant 1 minute |
+| `rampe_douce.mn` | Un client limité à 5 Mbit/s toutes les 4 s (charge qui monte progressivement) |
 
 ## Résultat principal
 
@@ -96,7 +98,10 @@ source ~/ryu-venv/bin/activate
 pip install eventlet==0.33.3 "dnspython==2.2.1" prometheus_client
 ```
 
+## Prédiction de charge (IA)
+
+Avec `PREDICT=1`, le contrôleur calcule la tendance du trafic sur les 10 dernières secondes (régression linéaire) et prévoit la charge 6 secondes à l'avance. Il ajoute un serveur **avant** la saturation.
+
 ## À venir
 
-- Prédire la charge pour ajouter un serveur **avant** la saturation
 - Afficher des courbes en direct avec Grafana

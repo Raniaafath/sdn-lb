@@ -7,10 +7,14 @@
 - Surveillance toutes les 2 s, metriques Prometheus sur http://localhost:8000/metrics
 - Auto-scaling : demarre avec MIN_ACTIVE serveurs actifs, en ajoute un quand la
   charge moyenne depasse 80 %, en retire un apres 10 s sous 20 %.
+- Prediction (IA) : regression lineaire sur les 10 dernieres secondes de debit,
+  pour prevoir la charge 6 s a l'avance et ajouter un serveur AVANT la saturation.
+  Activee avec LB_PREDICT=1.
 - LB_ALGO=rr (Round-Robin, defaut) ou LB_ALGO=least (le moins charge)
 """
 import os
 import time
+from collections import deque
 
 from ryu.base import app_manager
 from ryu.controller import ofp_event
@@ -20,7 +24,7 @@ from ryu.lib import hub
 from ryu.lib.packet import packet, ethernet, ether_types, arp, ipv4, tcp, in_proto
 from prometheus_client import make_wsgi_app, Gauge, Counter
 
-N_SERVEURS = int(os.environ.get('LB_MAX', 4))                          # meme valeur que dans topo.py
+N_SERVEURS = int(os.environ.get('LB_MAX', 4))   # meme valeur que dans topo.py
 ALGO = os.environ.get('LB_ALGO', 'rr')
 VIP = '10.0.0.100'
 VMAC = '00:00:00:00:00:64'              # adresse MAC "virtuelle" de la VIP
@@ -42,11 +46,17 @@ SCALE_DOWN = 0.20                       # en dessous de 20 % ...
 DOWN_DELAY = 10                         # ... pendant 10 s : on en retire un
 COOLDOWN = 4                            # delai minimum entre deux decisions (s)
 
+# ---------- prediction de charge (IA) ----------
+PREDICT = os.environ.get('LB_PREDICT', '0') == '1'
+HISTORY = 5                             # 5 mesures = 10 dernieres secondes
+HORIZON = 6                             # on predit la charge dans 6 s
+
 M_MBPS = Gauge('lb_server_throughput_mbps', 'Debit par serveur (Mbit/s)', ['server'])
 M_CONN = Gauge('lb_server_active_connections', 'Connexions actives par serveur', ['server'])
 M_REQ = Counter('lb_requests_total', 'Connexions attribuees a chaque serveur', ['server'])
 M_ACTIVE = Gauge('lb_active_servers', 'Nombre de serveurs actifs (auto-scaling)')
 M_UTIL = Gauge('lb_utilization', 'Charge moyenne des serveurs actifs (0 a 1)')
+M_PRED = Gauge('lb_predicted_utilization', 'Charge prevue dans HORIZON s (0 a 1)')
 
 
 class LoadBalancer(app_manager.RyuApp):
@@ -62,13 +72,16 @@ class LoadBalancer(app_manager.RyuApp):
         self.load = {s['name']: {'mbps': 0.0, 'conn': 0} for s in SERVERS}
         self.active = MIN_ACTIVE        # nombre de serveurs actifs
         self.util = 0.0
+        self.pred = 0.0
+        self.history = deque(maxlen=HISTORY)   # (heure, debit total en Mbit/s)
         self.last_scale = 0.0
         self.low_since = None
         M_ACTIVE.set(self.active)
         hub.spawn(self.serve_metrics)
         hub.spawn(self.monitor)
         self.logger.info("Load balancer demarre, algorithme : %s, %d serveurs actifs sur %d, "
-                         "metriques sur :8000", ALGO, self.active, N_SERVEURS)
+                         "prediction : %s, metriques sur :8000", ALGO, self.active, N_SERVEURS,
+                         "OUI" if PREDICT else "non")
 
     def serve_metrics(self):
         """Publie les metriques Prometheus sur le port 8000 (serveur web de Ryu)."""
@@ -156,8 +169,8 @@ class LoadBalancer(app_manager.RyuApp):
             srv = self.choose_server()  # nouvelle connexion : on choisit
             self.load[srv['name']]['conn'] += 1
             M_REQ.labels(server=srv['name']).inc()
-            self.logger.info("%s:%s -> VIP  ==>  %s  [%s, %d actifs]", ip_pkt.src,
-                             tcp_pkt.src_port, srv['name'], ALGO, self.active)
+            self.logger.info("%s  %s:%s -> VIP  ==>  %s  [%s, %d actifs]", time.strftime('%H:%M:%S'),
+                             ip_pkt.src, tcp_pkt.src_port, srv['name'], ALGO, self.active)
         self.sessions[key] = (srv, now)
         idx = SERVERS.index(srv)
 
@@ -188,22 +201,46 @@ class LoadBalancer(app_manager.RyuApp):
                                                  eth_src=eth.src), actions)
         self.send_packet(dp, in_port, actions, data)
 
+    # ---------- prediction de charge (IA) ----------
+    def predict_total(self, now):
+        """Regression lineaire (moindres carres) sur l'historique du debit total :
+        on trace la droite qui passe au mieux par les points, et on la prolonge
+        HORIZON secondes dans le futur."""
+        if len(self.history) < 3:
+            return self.history[-1][1] if self.history else 0.0
+        ts = [t for t, _ in self.history]
+        ys = [y for _, y in self.history]
+        tm, ym = sum(ts) / len(ts), sum(ys) / len(ys)
+        den = sum((t - tm) ** 2 for t in ts)
+        slope = sum((t - tm) * (y - ym) for t, y in zip(ts, ys)) / den if den else 0.0
+        return max(0.0, ym + slope * (now + HORIZON - tm))
+
     # ---------- auto-scaling ----------
     def autoscale(self):
-        pool = SERVERS[:self.active]
-        self.util = sum(self.load[s['name']]['mbps'] for s in pool) / (len(pool) * CAPACITY_MBPS)
-        M_UTIL.set(self.util)
         now = time.time()
+        pool = SERVERS[:self.active]
+        capacity = len(pool) * CAPACITY_MBPS
+        total = sum(v['mbps'] for v in self.load.values())     # demande totale mesuree
+        self.util = sum(self.load[s['name']]['mbps'] for s in pool) / capacity
+        self.history.append((now, total))
+        self.pred = self.predict_total(now) / capacity
+        M_UTIL.set(self.util)
+        M_PRED.set(self.pred)
+
+        # charge utilisee pour decider : actuelle, ou la plus haute entre actuelle et prevue
+        decision = max(self.util, self.pred) if PREDICT else self.util
         if now - self.last_scale < COOLDOWN:
             return
 
-        if self.util > SCALE_UP and self.active < N_SERVEURS:
+        if decision > SCALE_UP and self.active < N_SERVEURS:
             self.active += 1
             self.last_scale = now
             self.low_since = None
-            self.logger.info(">>> AUTO-SCALING : charge %.0f %% -> ajout de %s (%d actifs)",
-                             self.util * 100, SERVERS[self.active - 1]['name'], self.active)
-        elif self.util < SCALE_DOWN and self.active > MIN_ACTIVE:
+            cause = "prediction" if PREDICT and self.util <= SCALE_UP else "charge actuelle"
+            self.logger.info("%s  >>> AUTO-SCALING : charge %.0f %%, prevue %.0f %% (%s) -> ajout de %s "
+                             "(%d actifs)", time.strftime('%H:%M:%S'), self.util * 100,
+                             self.pred * 100, cause, SERVERS[self.active - 1]['name'], self.active)
+        elif decision < SCALE_DOWN and self.active > MIN_ACTIVE:
             if self.low_since is None:
                 self.low_since = now
             elif now - self.low_since >= DOWN_DELAY:
@@ -211,8 +248,8 @@ class LoadBalancer(app_manager.RyuApp):
                 self.active -= 1
                 self.last_scale = now
                 self.low_since = None
-                self.logger.info("<<< AUTO-SCALING : charge %.0f %% -> retrait de %s (%d actifs)",
-                                 self.util * 100, removed, self.active)
+                self.logger.info("%s  <<< AUTO-SCALING : charge %.0f %% -> retrait de %s (%d actifs)",
+                                 time.strftime('%H:%M:%S'), self.util * 100, removed, self.active)
         else:
             self.low_since = None
         M_ACTIVE.set(self.active)
@@ -260,6 +297,7 @@ class LoadBalancer(app_manager.RyuApp):
             self.load[name]['conn'] = n
             M_CONN.labels(server=name).set(n)
         if any(v['conn'] or v['mbps'] > 0.01 for v in self.load.values()):
-            self.logger.info("[%d actifs, charge %3.0f %%] " % (self.active, self.util * 100) +
+            self.logger.info("[%d actifs, charge %3.0f %%, prevue %3.0f %%] "
+                             % (self.active, self.util * 100, self.pred * 100) +
                              " | ".join(f"{n} {v['mbps']:5.2f} Mbit/s {v['conn']} cx"
                                         for n, v in self.load.items()))

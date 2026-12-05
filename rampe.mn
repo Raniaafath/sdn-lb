@@ -9,4 +9,3 @@ sh sleep 5
 h5 iperf -c 10.0.0.100 -t 40 -i 5 > logs/h5.log &
 sh sleep 5
 h6 iperf -c 10.0.0.100 -t 35 -i 5 > logs/h6.log &
-
