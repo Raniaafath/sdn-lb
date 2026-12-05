@@ -1,0 +1,50 @@
+# Regles d'alerte. Etats d'une alerte : inactive -> pending (condition vraie,
+# on attend la duree "for") -> firing (alerte declenchee).
+# A voir sur http://localhost:9090/alerts et dans le dashboard Grafana.
+groups:
+  - name: sdn-lb
+    rules:
+      - alert: ServeurSature
+        # debit du serveur au-dessus de 80 % de sa capacite (10 Mbit/s)
+        expr: lb_server_throughput_mbps / scalar(lb_server_capacity_mbps) > 0.8
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.server }} sature depuis plus de 30 s"
+          description: "Debit {{ $value | humanizePercentage }} de la capacite."
+
+      - alert: TousLesServeursUtilises
+        # l'auto-scaling a atteint le maximum : plus de marge si la charge monte
+        expr: lb_active_servers >= lb_max_servers
+        for: 4s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Les {{ $value }} serveurs sont actifs : plus de serveur a ajouter"
+
+      - alert: ControleurDown
+        # "up" est cree par Prometheus : 0 quand /metrics ne repond plus
+        expr: up{job="sdn-lb"} == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Le controleur Ryu (lb.py) ne repond plus"
+
+      - alert: ServeurDown
+        # health check HTTP en echec (serveur web arrete, ou reseau Mininet eteint)
+        expr: lb_server_up == 0 and on() up{job="sdn-lb"} == 1
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.server }} ne repond plus au health check HTTP"
+
+      - alert: PertesDePaquets
+        expr: lb_packet_loss_ratio > 0.01
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.server }} perd {{ $value | humanizePercentage }} des paquets"

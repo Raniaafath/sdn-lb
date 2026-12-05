@@ -1,0 +1,9 @@
+# Charge automatiquement les dashboards JSON du dossier monitoring/grafana/dashboards
+apiVersion: 1
+providers:
+  - name: sdn-lb
+    folder: SDN
+    type: file
+    allowUiUpdates: true
+    options:
+      path: ${SDN_LB_DIR}/monitoring/grafana/dashboards

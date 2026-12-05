@@ -79,6 +79,33 @@ Test `rampe.mn`, débit moyen par client :
 
 Avec l'auto-scaling, chaque client reçoit **presque 2 fois plus de débit**.
 
+## Supervision (Prometheus + Grafana)
+
+```bash
+make outils-monitoring   # une seule fois : télécharge Prometheus et Grafana dans ~/monitoring-tools
+make monitoring          # lance Prometheus (:9090) et Grafana (:3000)
+make monitoring-stop     # les arrête
+```
+
+- **Grafana** : http://localhost:3000, dashboard « Load balancer SDN » (admin / admin pour le modifier)
+- **Prometheus** : http://localhost:9090, alertes sur http://localhost:9090/alerts
+
+Métriques publiées par `lb.py` sur http://localhost:8000/metrics :
+
+| Métrique | Signification |
+| --- | --- |
+| `lb_server_throughput_mbps` | débit de chaque serveur |
+| `lb_utilization`, `lb_predicted_utilization` | charge actuelle et charge prévue dans 6 s |
+| `lb_active_servers`, `lb_max_servers` | serveurs actifs / maximum |
+| `lb_server_active_connections`, `lb_requests_total` | connexions par serveur |
+| `lb_port_packets_total`, `lb_port_dropped_total`, `lb_port_errors_total`, `lb_packet_loss_ratio` | pertes de paquets (statistiques de port OpenFlow) |
+| `lb_server_up`, `lb_server_http_latency_seconds` | health check HTTP de chaque serveur |
+| `lb_scaling_decisions_total` | décisions d'auto-scaling (ajout / retrait, cause) |
+
+Alertes (`monitoring/alertes.yml`) : serveur saturé plus de 30 s, les 4 serveurs utilisés, contrôleur arrêté, serveur qui ne répond plus, pertes de paquets.
+
+Le health check passe par l'interface `mon` (10.0.0.200) que `topo.py` ajoute sur s4.
+
 ## Les fichiers
 
 | Fichier | Rôle |

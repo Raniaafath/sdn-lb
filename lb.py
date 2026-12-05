@@ -11,9 +11,13 @@
   pour prevoir la charge 6 s a l'avance et ajouter un serveur AVANT la saturation.
   Activee avec LB_PREDICT=1.
 - LB_ALGO=rr (Round-Robin, defaut) ou LB_ALGO=least (le moins charge)
+- Observabilite : pertes de paquets (port stats), health check HTTP de chaque
+  serveur (via l'interface mon de topo.py) et compteur des decisions d'auto-scaling.
 """
+import logging
 import os
 import time
+import urllib.request
 from collections import deque
 
 from ryu.base import app_manager
@@ -51,12 +55,47 @@ PREDICT = os.environ.get('LB_PREDICT', '0') == '1'
 HISTORY = 5                             # 5 mesures = 10 dernieres secondes
 HORIZON = 6                             # on predit la charge dans 6 s
 
+# ---------- health check HTTP ----------
+HC_INTERVAL = 2                         # un GET http://<serveur>/ toutes les 2 s
+HC_TIMEOUT = 1.0                        # sans reponse en 1 s : serveur DOWN
+
 M_MBPS = Gauge('lb_server_throughput_mbps', 'Debit par serveur (Mbit/s)', ['server'])
 M_CONN = Gauge('lb_server_active_connections', 'Connexions actives par serveur', ['server'])
 M_REQ = Counter('lb_requests_total', 'Connexions attribuees a chaque serveur', ['server'])
 M_ACTIVE = Gauge('lb_active_servers', 'Nombre de serveurs actifs (auto-scaling)')
 M_UTIL = Gauge('lb_utilization', 'Charge moyenne des serveurs actifs (0 a 1)')
 M_PRED = Gauge('lb_predicted_utilization', 'Charge prevue dans HORIZON s (0 a 1)')
+M_MAX = Gauge('lb_max_servers', 'Nombre maximum de serveurs (LB_MAX)')
+M_CAP = Gauge('lb_server_capacity_mbps', "Capacite d'un serveur (Mbit/s)")
+# pertes de paquets, lues dans les statistiques de port OpenFlow de s4
+M_PKTS = Counter('lb_port_packets_total', 'Paquets passes sur le port du serveur',
+                 ['server', 'direction'])
+M_DROP = Counter('lb_port_dropped_total', 'Paquets perdus sur le port du serveur',
+                 ['server', 'direction'])
+M_ERR = Counter('lb_port_errors_total', 'Paquets en erreur sur le port du serveur',
+                ['server', 'direction'])
+M_LOSS = Gauge('lb_packet_loss_ratio', 'Taux de perte sur les 2 dernieres secondes (0 a 1)',
+               ['server'])
+# health check HTTP
+M_UP = Gauge('lb_server_up', 'Health check HTTP : 1 = le serveur repond, 0 = non', ['server'])
+M_LAT = Gauge('lb_server_http_latency_seconds', 'Temps de reponse du health check HTTP',
+              ['server'])
+M_HC_FAIL = Counter('lb_health_check_failures_total', 'Health checks HTTP en echec', ['server'])
+# decisions d'auto-scaling
+M_SCALE = Counter('lb_scaling_decisions_total', "Decisions d'auto-scaling",
+                  ['direction', 'cause'])
+
+# on cree les series a 0 des le depart (sinon elles n'apparaissent qu'au 1er evenement)
+M_MAX.set(N_SERVEURS)
+M_CAP.set(CAPACITY_MBPS)
+for _s in SERVERS:
+    for _d in ('rx', 'tx'):
+        for _m in (M_PKTS, M_DROP, M_ERR):
+            _m.labels(server=_s['name'], direction=_d)
+    M_HC_FAIL.labels(server=_s['name'])
+    M_UP.labels(server=_s['name']).set(0)
+for _d, _c in (('up', 'charge'), ('up', 'prediction'), ('down', 'charge')):
+    M_SCALE.labels(direction=_d, cause=_c)
 
 
 class LoadBalancer(app_manager.RyuApp):
@@ -68,6 +107,8 @@ class LoadBalancer(app_manager.RyuApp):
         self.datapaths = {}
         self.rr_index = 0
         self.prev_bytes = {}
+        self.prev_ports = {}            # port -> compteurs precedents (paquets, pertes, erreurs)
+        self.health = {s['name']: None for s in SERVERS}   # None = pas encore teste
         self.sessions = {}              # (ip client, port client) -> (serveur, heure)
         self.load = {s['name']: {'mbps': 0.0, 'conn': 0} for s in SERVERS}
         self.active = MIN_ACTIVE        # nombre de serveurs actifs
@@ -79,12 +120,16 @@ class LoadBalancer(app_manager.RyuApp):
         M_ACTIVE.set(self.active)
         hub.spawn(self.serve_metrics)
         hub.spawn(self.monitor)
+        for srv in SERVERS:
+            hub.spawn(self.health_check, srv)
         self.logger.info("Load balancer demarre, algorithme : %s, %d serveurs actifs sur %d, "
                          "prediction : %s, metriques sur :8000", ALGO, self.active, N_SERVEURS,
                          "OUI" if PREDICT else "non")
 
     def serve_metrics(self):
         """Publie les metriques Prometheus sur le port 8000 (serveur web de Ryu)."""
+        # Prometheus interroge /metrics toutes les 2 s : on cache ces lignes du journal
+        logging.getLogger('ryu.lib.hub').setLevel(logging.WARNING)
         hub.WSGIServer(('0.0.0.0', 8000), make_wsgi_app()).serve_forever()
 
     # ---------- outils ----------
@@ -237,6 +282,8 @@ class LoadBalancer(app_manager.RyuApp):
             self.last_scale = now
             self.low_since = None
             cause = "prediction" if PREDICT and self.util <= SCALE_UP else "charge actuelle"
+            M_SCALE.labels(direction='up', cause='prediction' if cause == 'prediction'
+                           else 'charge').inc()
             self.logger.info("%s  >>> AUTO-SCALING : charge %.0f %%, prevue %.0f %% (%s) -> ajout de %s "
                              "(%d actifs)", time.strftime('%H:%M:%S'), self.util * 100,
                              self.pred * 100, cause, SERVERS[self.active - 1]['name'], self.active)
@@ -248,11 +295,39 @@ class LoadBalancer(app_manager.RyuApp):
                 self.active -= 1
                 self.last_scale = now
                 self.low_since = None
+                M_SCALE.labels(direction='down', cause='charge').inc()
                 self.logger.info("%s  <<< AUTO-SCALING : charge %.0f %% -> retrait de %s (%d actifs)",
                                  time.strftime('%H:%M:%S'), self.util * 100, removed, self.active)
         else:
             self.low_since = None
         M_ACTIVE.set(self.active)
+
+    # ---------- health check HTTP ----------
+    def health_check(self, srv):
+        """Toutes les HC_INTERVAL s : GET http://<ip du serveur>/ et mesure du temps
+        de reponse. Le trafic part de l'interface mon (10.0.0.200) creee par topo.py."""
+        name, url = srv['name'], f"http://{srv['ip']}/"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # pas de proxy
+        while True:
+            t0 = time.time()
+            try:
+                with opener.open(url, timeout=HC_TIMEOUT) as rep:
+                    rep.read()
+                    ok = rep.status == 200
+            except Exception:
+                ok = False
+            latency = time.time() - t0
+            M_UP.labels(server=name).set(1 if ok else 0)
+            if ok:
+                M_LAT.labels(server=name).set(latency)
+            else:
+                M_HC_FAIL.labels(server=name).inc()
+            if ok != self.health[name]:   # on n'ecrit dans le journal que les changements
+                self.logger.info("%s  HEALTH CHECK : %s %s%s", time.strftime('%H:%M:%S'), name,
+                                 "UP" if ok else "DOWN",
+                                 f" ({latency * 1000:.0f} ms)" if ok else "")
+                self.health[name] = ok
+            hub.sleep(max(0.0, HC_INTERVAL - latency))
 
     # ---------- surveillance ----------
     def monitor(self):
@@ -283,7 +358,24 @@ class LoadBalancer(app_manager.RyuApp):
             mbps = (total - prev) * 8 / MONITOR_INTERVAL / 1e6
             self.load[name]['mbps'] = mbps
             M_MBPS.labels(server=name).set(mbps)
+            self.update_losses(name, st)
         self.autoscale()
+
+    def update_losses(self, name, st):
+        """Pertes de paquets : difference des compteurs du port entre deux mesures."""
+        cur = {'rx': (st.rx_packets, st.rx_dropped, st.rx_errors),
+               'tx': (st.tx_packets, st.tx_dropped, st.tx_errors)}
+        prev = self.prev_ports.get(st.port_no, cur)
+        self.prev_ports[st.port_no] = cur
+        pkts = drops = 0
+        for d in ('rx', 'tx'):
+            dp_, dd, de = (max(0, c - p) for c, p in zip(cur[d], prev[d]))
+            M_PKTS.labels(server=name, direction=d).inc(dp_)
+            M_DROP.labels(server=name, direction=d).inc(dd)
+            M_ERR.labels(server=name, direction=d).inc(de)
+            pkts += dp_
+            drops += dd + de
+        M_LOSS.labels(server=name).set(drops / (pkts + drops) if pkts + drops else 0.0)
 
     @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
     def flow_stats_reply(self, ev):

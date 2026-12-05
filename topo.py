@@ -10,6 +10,9 @@
 - Serveurs : srv1 a srv4 (10.0.0.11 a 10.0.0.14), liens 10 Mbit/s
   (plus lents expres : la surcharge d'un serveur devient visible)
 - Adresse virtuelle du service (VIP) : 10.0.0.100, geree par lb.py
+- mon (10.0.0.200) : interface de supervision dans la machine elle-meme (hors
+  namespace, sur le port 6 de s4). Elle permet au controleur de faire les
+  health checks HTTP des serveurs (http://10.0.0.11 a 14).
 Les numeros de ports sont fixes : lb.py s'en sert.
 """
 from mininet.net import Mininet
@@ -51,6 +54,11 @@ def run():
         srv = net.addHost(f'srv{i}', ip=f'10.0.0.{10 + i}/24', mac=f'00:00:00:00:01:{i:02x}')
         net.addLink(srv, s4, port2=i + 1, bw=10)              # ports 2 a 5
         servers.append(srv)
+
+    # Supervision : un "hote" dans le namespace principal (inNamespace=False),
+    # donc une interface mon-eth0 visible par ryu-manager pour les health checks.
+    mon = net.addHost('mon', inNamespace=False, ip='10.0.0.200/24', mac='00:00:00:00:02:00')
+    net.addLink(mon, s4, port2=N_SERVEURS + 2, bw=100)    # port 6
 
     net.start()
 
