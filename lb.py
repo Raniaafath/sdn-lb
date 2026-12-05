@@ -234,6 +234,10 @@ class LoadBalancer(app_manager.RyuApp):
             return min(pool, key=lambda s: (self.load[s['name']]['conn'] / s['capa'],
                                             self.load[s['name']]['mbps'] / s['capa']))
         if ALGO == 'wrr':               # Round-Robin pondere "lisse" (comme nginx)
+            names = tuple(s['name'] for s in pool)
+            if names != getattr(self, 'wrr_pool', None):   # le pool a change : on repart de zero
+                self.wrr_pool = names
+                self.wrr_current = {s['name']: 0.0 for s in SERVERS}
             total = sum(s['capa'] for s in pool)
             for s in pool:
                 self.wrr_current[s['name']] += s['capa']
