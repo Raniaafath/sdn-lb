@@ -54,7 +54,9 @@ make resultats      # le débit obtenu par chaque client
 Options :
 
 ```bash
-make controleur ALGO=least   # choisir le serveur le moins chargé
+make controleur ALGO=least   # choisir le serveur le moins chargé (rapporté à sa capacité)
+make controleur ALGO=wrr     # Round-Robin pondéré par la capacité des serveurs
+make controleur CAPA=10,10,20,20   # srv3 et srv4 à 20 Mbit/s (topo.py lit ce réglage)
 make controleur MAX=2        # 2 serveurs seulement (sans auto-scaling)
 make controleur PREDICT=1    # auto-scaling prédictif (IA)
 ```
@@ -66,6 +68,7 @@ make controleur PREDICT=1    # auto-scaling prédictif (IA)
 | `charge_constante.mn` | 6 clients envoient en même temps pendant 30 s |
 | `rampe.mn` | Un client de plus toutes les 5 s, pendant 1 minute |
 | `rampe_douce.mn` | Un client limité à 5 Mbit/s toutes les 4 s (charge qui monte progressivement) |
+| `panne.mn` | 3 clients, puis le lien de srv2 est coupé pendant 14 s, puis rétabli |
 
 ## Résultat principal
 
@@ -100,9 +103,12 @@ Métriques publiées par `lb.py` sur http://localhost:8000/metrics :
 | `lb_server_active_connections`, `lb_requests_total` | connexions par serveur |
 | `lb_port_packets_total`, `lb_port_dropped_total`, `lb_port_errors_total`, `lb_packet_loss_ratio` | pertes de paquets (statistiques de port OpenFlow) |
 | `lb_server_up`, `lb_server_http_latency_seconds` | health check HTTP de chaque serveur |
-| `lb_scaling_decisions_total` | décisions d'auto-scaling (ajout / retrait, cause) |
+| `lb_scaling_decisions_total` | décisions d'auto-scaling (ajout / retrait, cause : charge, prédiction ou panne) |
+| `lb_server_state`, `lb_server_in_pool`, `lb_server_should_run` | cycle de vie de chaque serveur |
+| `lb_server_capacity_mbps`, `lb_server_utilization` | capacité et charge de chaque serveur |
+| `lb_failovers_total` | pannes détectées |
 
-Alertes (`monitoring/alertes.yml`) : serveur saturé plus de 30 s, les 4 serveurs utilisés, contrôleur arrêté, serveur qui ne répond plus, pertes de paquets.
+Alertes (`monitoring/alertes.yml`) : serveur saturé plus de 30 s, les 4 serveurs utilisés, contrôleur arrêté, serveur en panne, serveur qui ne démarre pas, pertes de paquets.
 
 Le health check passe par l'interface `mon` (10.0.0.200) que `topo.py` ajoute sur s4.
 
@@ -129,6 +135,21 @@ pip install eventlet==0.33.3 "dnspython==2.2.1" prometheus_client
 
 Avec `PREDICT=1`, le contrôleur calcule la tendance du trafic sur les 10 dernières secondes (régression linéaire) et prévoit la charge 6 secondes à l'avance. Il ajoute un serveur **avant** la saturation.
 
-## À venir
+## Cycle de vie des serveurs
 
-- Afficher des courbes en direct avec Grafana
+Un serveur passe par ces états : **arrêté → démarrage → actif → vidage → arrêté**.
+
+1. L'auto-scaling décide d'ajouter srv3 : le contrôleur publie `lb_server_should_run{server="srv3"} 1`.
+2. `topo.py` lit cette métrique chaque seconde et démarre le service web et iperf de srv3.
+3. Le health check voit srv3 répondre : il entre dans le pool et reçoit des connexions.
+4. Quand la charge baisse, srv3 sort du pool mais garde ses connexions en cours (vidage). Quand elles sont finies, `topo.py` l'arrête.
+
+## Panne d'un serveur
+
+Si un serveur du pool ne répond plus (health check en échec, ou lien coupé signalé par OpenFlow `PortStatus`), le contrôleur :
+
+- le marque **en panne** et le retire du pool ;
+- efface ses règles sur s4 : les nouvelles connexions vont vers les autres serveurs ;
+- démarre un autre serveur s'il en reste moins de `MIN` disponibles.
+
+Quand il répond de nouveau, il revient dans le pool. Test : `source panne.mn`.

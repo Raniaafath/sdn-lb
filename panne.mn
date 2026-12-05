@@ -1,0 +1,14 @@
+h1 iperf -c 10.0.0.100 -t 45 -i 5 > logs/h1.log &
+h2 iperf -c 10.0.0.100 -t 45 -i 5 > logs/h2.log &
+h3 iperf -c 10.0.0.100 -t 45 -i 5 > logs/h3.log &
+sh sleep 10
+sh echo "=== PANNE : on coupe le lien de srv2 ==="
+link s4 srv2 down
+sh sleep 6
+h4 curl -s 10.0.0.100
+h5 curl -s 10.0.0.100
+h6 curl -s 10.0.0.100
+h4 iperf -c 10.0.0.100 -t 20 -i 5 > logs/h4.log &
+sh sleep 14
+sh echo "=== REPARATION : on retablit le lien de srv2 ==="
+link s4 srv2 up

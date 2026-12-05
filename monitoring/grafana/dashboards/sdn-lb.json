@@ -41,6 +41,19 @@
         "step": "2s",
         "titleFormat": "Auto-scaling",
         "textFormat": "nombre de serveurs actifs modifie"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "name": "Pannes",
+        "expr": "sum(increase(lb_failovers_total[4s])) > 0",
+        "step": "2s",
+        "titleFormat": "Panne",
+        "textFormat": "serveur retire du pool"
       }
     ]
   },
@@ -361,7 +374,7 @@
       }
     },
     {
-      "id": 23,
+      "id": 24,
       "type": "row",
       "title": "Load balancing",
       "collapsed": false,
@@ -374,10 +387,10 @@
       "panels": []
     },
     {
-      "id": 21,
+      "id": 22,
       "type": "canvas",
       "title": "Schema du load balancer",
-      "description": "Couleur du serveur : gris = en reserve, vert = actif. Voyant : vert = health check UP, rouge = DOWN. Le voyant clignote plus vite quand le debit monte. Fleche plus epaisse = plus de connexions.",
+      "description": "Etat du serveur : arrete (gris), demarrage (bleu), actif (vert), vidage (orange), en panne (rouge). Voyant : health check UP (vert) ou DOWN (rouge), il clignote plus vite quand le debit monte. Fleche verte = serveur dans le pool, plus epaisse = plus de connexions. Couleur du debit = charge / capacite.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -444,6 +457,33 @@
           "refId": "F",
           "format": "table",
           "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_state",
+          "legendFormat": "{{server}} etat",
+          "refId": "G"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_utilization",
+          "legendFormat": "{{server}} charge",
+          "refId": "H"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_capacity_mbps",
+          "legendFormat": "{{server}} capa",
+          "refId": "I"
         }
       ],
       "fieldConfig": {
@@ -462,7 +502,15 @@
               {
                 "id": "decimals",
                 "value": 2
-              },
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* charge"
+            },
+            "properties": [
               {
                 "id": "thresholds",
                 "value": {
@@ -474,11 +522,11 @@
                     },
                     {
                       "color": "orange",
-                      "value": 6
+                      "value": 0.6
                     },
                     {
                       "color": "red",
-                      "value": 8
+                      "value": 0.8
                     }
                   ]
                 }
@@ -494,7 +542,53 @@
           {
             "matcher": {
               "id": "byRegexp",
+              "options": ".* capa"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: Mbit/s max"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
               "options": ".* actif"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#555555",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* etat"
             },
             "properties": [
               {
@@ -504,12 +598,24 @@
                     "type": "value",
                     "options": {
                       "0": {
-                        "text": "en reserve",
+                        "text": "arrete",
                         "color": "#555555"
                       },
                       "1": {
+                        "text": "demarrage",
+                        "color": "blue"
+                      },
+                      "2": {
                         "text": "actif",
                         "color": "green"
+                      },
+                      "3": {
+                        "text": "vidage",
+                        "color": "orange"
+                      },
+                      "4": {
+                        "text": "EN PANNE",
+                        "color": "red"
                       }
                     }
                   }
@@ -529,10 +635,6 @@
                     {
                       "color": "#555555",
                       "value": null
-                    },
-                    {
-                      "color": "green",
-                      "value": 1
                     }
                   ]
                 }
@@ -1064,7 +1166,7 @@
               "config": {
                 "type": "Single",
                 "statusColor": {
-                  "field": "srv1 actif",
+                  "field": "srv1 etat",
                   "fixed": "#808080"
                 },
                 "bulbColor": {
@@ -1107,12 +1209,12 @@
               "config": {
                 "text": {
                   "mode": "fixed",
-                  "fixed": "srv1"
+                  "fixed": "srv1 (.11)"
                 },
                 "color": {
                   "fixed": "#ffffff"
                 },
-                "size": 16,
+                "size": 14,
                 "align": "left",
                 "valign": "middle"
               },
@@ -1141,12 +1243,13 @@
               }
             },
             {
-              "type": "text",
-              "name": "srv1-ip",
+              "type": "rectangle",
+              "name": "srv1-capa",
               "config": {
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "10.0.0.11"
+                  "mode": "field",
+                  "field": "srv1 capa",
+                  "fixed": ""
                 },
                 "color": {
                   "fixed": "#bbbbbb"
@@ -1162,7 +1265,7 @@
               "placement": {
                 "left": 650,
                 "top": 44,
-                "width": 90,
+                "width": 85,
                 "height": 26,
                 "rotation": 0
               },
@@ -1185,7 +1288,7 @@
               "config": {
                 "text": {
                   "mode": "field",
-                  "field": "srv1 actif",
+                  "field": "srv1 etat",
                   "fixed": ""
                 },
                 "color": {
@@ -1208,7 +1311,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv1 actif",
+                  "field": "srv1 etat",
                   "fixed": "#444444"
                 }
               },
@@ -1290,7 +1393,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv1 debit",
+                  "field": "srv1 charge",
                   "fixed": "#444444"
                 }
               },
@@ -1348,7 +1451,7 @@
               "config": {
                 "type": "Single",
                 "statusColor": {
-                  "field": "srv2 actif",
+                  "field": "srv2 etat",
                   "fixed": "#808080"
                 },
                 "bulbColor": {
@@ -1391,12 +1494,12 @@
               "config": {
                 "text": {
                   "mode": "fixed",
-                  "fixed": "srv2"
+                  "fixed": "srv2 (.12)"
                 },
                 "color": {
                   "fixed": "#ffffff"
                 },
-                "size": 16,
+                "size": 14,
                 "align": "left",
                 "valign": "middle"
               },
@@ -1425,12 +1528,13 @@
               }
             },
             {
-              "type": "text",
-              "name": "srv2-ip",
+              "type": "rectangle",
+              "name": "srv2-capa",
               "config": {
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "10.0.0.12"
+                  "mode": "field",
+                  "field": "srv2 capa",
+                  "fixed": ""
                 },
                 "color": {
                   "fixed": "#bbbbbb"
@@ -1446,7 +1550,7 @@
               "placement": {
                 "left": 650,
                 "top": 124,
-                "width": 90,
+                "width": 85,
                 "height": 26,
                 "rotation": 0
               },
@@ -1469,7 +1573,7 @@
               "config": {
                 "text": {
                   "mode": "field",
-                  "field": "srv2 actif",
+                  "field": "srv2 etat",
                   "fixed": ""
                 },
                 "color": {
@@ -1492,7 +1596,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv2 actif",
+                  "field": "srv2 etat",
                   "fixed": "#444444"
                 }
               },
@@ -1574,7 +1678,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv2 debit",
+                  "field": "srv2 charge",
                   "fixed": "#444444"
                 }
               },
@@ -1632,7 +1736,7 @@
               "config": {
                 "type": "Single",
                 "statusColor": {
-                  "field": "srv3 actif",
+                  "field": "srv3 etat",
                   "fixed": "#808080"
                 },
                 "bulbColor": {
@@ -1675,12 +1779,12 @@
               "config": {
                 "text": {
                   "mode": "fixed",
-                  "fixed": "srv3"
+                  "fixed": "srv3 (.13)"
                 },
                 "color": {
                   "fixed": "#ffffff"
                 },
-                "size": 16,
+                "size": 14,
                 "align": "left",
                 "valign": "middle"
               },
@@ -1709,12 +1813,13 @@
               }
             },
             {
-              "type": "text",
-              "name": "srv3-ip",
+              "type": "rectangle",
+              "name": "srv3-capa",
               "config": {
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "10.0.0.13"
+                  "mode": "field",
+                  "field": "srv3 capa",
+                  "fixed": ""
                 },
                 "color": {
                   "fixed": "#bbbbbb"
@@ -1730,7 +1835,7 @@
               "placement": {
                 "left": 650,
                 "top": 204,
-                "width": 90,
+                "width": 85,
                 "height": 26,
                 "rotation": 0
               },
@@ -1753,7 +1858,7 @@
               "config": {
                 "text": {
                   "mode": "field",
-                  "field": "srv3 actif",
+                  "field": "srv3 etat",
                   "fixed": ""
                 },
                 "color": {
@@ -1776,7 +1881,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv3 actif",
+                  "field": "srv3 etat",
                   "fixed": "#444444"
                 }
               },
@@ -1858,7 +1963,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv3 debit",
+                  "field": "srv3 charge",
                   "fixed": "#444444"
                 }
               },
@@ -1916,7 +2021,7 @@
               "config": {
                 "type": "Single",
                 "statusColor": {
-                  "field": "srv4 actif",
+                  "field": "srv4 etat",
                   "fixed": "#808080"
                 },
                 "bulbColor": {
@@ -1959,12 +2064,12 @@
               "config": {
                 "text": {
                   "mode": "fixed",
-                  "fixed": "srv4"
+                  "fixed": "srv4 (.14)"
                 },
                 "color": {
                   "fixed": "#ffffff"
                 },
-                "size": 16,
+                "size": 14,
                 "align": "left",
                 "valign": "middle"
               },
@@ -1993,12 +2098,13 @@
               }
             },
             {
-              "type": "text",
-              "name": "srv4-ip",
+              "type": "rectangle",
+              "name": "srv4-capa",
               "config": {
                 "text": {
-                  "mode": "fixed",
-                  "fixed": "10.0.0.14"
+                  "mode": "field",
+                  "field": "srv4 capa",
+                  "fixed": ""
                 },
                 "color": {
                   "fixed": "#bbbbbb"
@@ -2014,7 +2120,7 @@
               "placement": {
                 "left": 650,
                 "top": 284,
-                "width": 90,
+                "width": 85,
                 "height": 26,
                 "rotation": 0
               },
@@ -2037,7 +2143,7 @@
               "config": {
                 "text": {
                   "mode": "field",
-                  "field": "srv4 actif",
+                  "field": "srv4 etat",
                   "fixed": ""
                 },
                 "color": {
@@ -2060,7 +2166,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv4 actif",
+                  "field": "srv4 etat",
                   "fixed": "#444444"
                 }
               },
@@ -2142,7 +2248,7 @@
               },
               "background": {
                 "color": {
-                  "field": "srv4 debit",
+                  "field": "srv4 charge",
                   "fixed": "#444444"
                 }
               },
@@ -2213,10 +2319,10 @@
       }
     },
     {
-      "id": 22,
+      "id": 23,
       "type": "piechart",
       "title": "Repartition des connexions",
-      "description": "Nouvelles connexions attribuees a chaque serveur sur la periode affichee (Round-Robin : parts egales entre serveurs actifs)",
+      "description": "Nouvelles connexions attribuees a chaque serveur sur la periode affichee. Round-Robin : parts egales ; RR pondere : parts proportionnelles a la capacite",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2345,7 +2451,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Debit par serveur",
-      "description": "Mesure toutes les 2 s dans les statistiques de port OpenFlow de s4. Ligne rouge : 80 % de 10 Mbit/s",
+      "description": "Mesure toutes les 2 s dans les statistiques de port OpenFlow de s4",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2353,7 +2459,7 @@
       "gridPos": {
         "x": 0,
         "y": 19,
-        "w": 12,
+        "w": 8,
         "h": 9
       },
       "targets": [
@@ -2373,13 +2479,53 @@
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "softMax": 10
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Charge par serveur",
+      "description": "Debit / capacite du serveur (10 ou 20 Mbit/s). Ligne rouge : 80 %, seuil de saturation",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 19,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lb_server_utilization",
+          "legendFormat": "{{server}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
             "showPoints": "never",
             "thresholdsStyle": {
               "mode": "line+area"
             }
           },
           "min": 0,
-          "softMax": 10,
+          "softMax": 1,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -2389,7 +2535,7 @@
               },
               {
                 "color": "red",
-                "value": 8
+                "value": 0.8
               }
             ]
           }
@@ -2398,7 +2544,7 @@
       }
     },
     {
-      "id": 10,
+      "id": 11,
       "type": "timeseries",
       "title": "Charge actuelle et charge prevue",
       "description": "Au-dessus de 80 % : ajout d'un serveur. Sous 20 % pendant 10 s : retrait.",
@@ -2407,9 +2553,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 19,
-        "w": 12,
+        "w": 8,
         "h": 9
       },
       "targets": [
@@ -2486,10 +2632,10 @@
       }
     },
     {
-      "id": 11,
+      "id": 12,
       "type": "timeseries",
       "title": "Serveurs actifs",
-      "description": "Les marques verticales sont les decisions d'auto-scaling",
+      "description": "demandes = decision de l'auto-scaling ; dans le pool = demarres et UP. L'ecart montre le temps de demarrage ou une panne",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2507,8 +2653,17 @@
             "uid": "prometheus"
           },
           "expr": "lb_active_servers",
-          "legendFormat": "actifs",
+          "legendFormat": "demandes",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(lb_server_in_pool)",
+          "legendFormat": "dans le pool",
+          "refId": "C"
         },
         {
           "datasource": {
@@ -2566,7 +2721,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 13,
       "type": "timeseries",
       "title": "Connexions actives par serveur",
       "description": "Nombre de regles de load balancing installees vers chaque serveur",
@@ -2609,7 +2764,7 @@
       }
     },
     {
-      "id": 13,
+      "id": 14,
       "type": "row",
       "title": "Sante des serveurs",
       "collapsed": false,
@@ -2622,10 +2777,10 @@
       "panels": []
     },
     {
-      "id": 14,
+      "id": 15,
       "type": "state-timeline",
-      "title": "Health check HTTP",
-      "description": "GET http://10.0.0.1X/ toutes les 2 s depuis l'interface mon (10.0.0.200)",
+      "title": "Etat des serveurs",
+      "description": "arrete -> demarrage (topo.py lance le service) -> actif (health check UP) -> vidage (retire, finit ses connexions) -> arrete. EN PANNE : ne repond plus",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2642,7 +2797,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "lb_server_up",
+          "expr": "lb_server_state",
           "legendFormat": "{{server}}",
           "refId": "A"
         }
@@ -2653,12 +2808,8 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "#555555",
                 "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
               }
             ]
           },
@@ -2667,12 +2818,24 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "DOWN",
-                  "color": "red"
+                  "text": "arrete",
+                  "color": "#555555"
                 },
                 "1": {
-                  "text": "UP",
+                  "text": "demarrage",
+                  "color": "blue"
+                },
+                "2": {
+                  "text": "actif",
                   "color": "green"
+                },
+                "3": {
+                  "text": "vidage",
+                  "color": "orange"
+                },
+                "4": {
+                  "text": "EN PANNE",
+                  "color": "red"
                 }
               }
             }
@@ -2686,7 +2849,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 16,
       "type": "timeseries",
       "title": "Temps de reponse HTTP",
       "description": "Augmente quand le lien du serveur est sature",
@@ -2726,7 +2889,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 17,
       "type": "timeseries",
       "title": "Taux de perte de paquets",
       "description": "Paquets perdus ou en erreur / paquets passes, sur le port du serveur (port stats)",
@@ -2766,7 +2929,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 18,
       "type": "timeseries",
       "title": "Paquets perdus par seconde",
       "description": "Compteurs rx_dropped, tx_dropped, rx_errors, tx_errors du port",
@@ -2806,7 +2969,7 @@
       }
     },
     {
-      "id": 18,
+      "id": 19,
       "type": "row",
       "title": "Auto-scaling et alertes",
       "collapsed": false,
@@ -2819,7 +2982,7 @@
       "panels": []
     },
     {
-      "id": 19,
+      "id": 20,
       "type": "timeseries",
       "title": "Decisions d'auto-scaling",
       "description": "up = ajout d'un serveur, down = retrait. cause = charge actuelle ou prediction",
@@ -2859,7 +3022,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 21,
       "type": "state-timeline",
       "title": "Alertes Prometheus",
       "description": "Regles de monitoring/alertes.yml (etat firing)",

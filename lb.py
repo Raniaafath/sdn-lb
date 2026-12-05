@@ -10,7 +10,16 @@
 - Prediction (IA) : regression lineaire sur les 10 dernieres secondes de debit,
   pour prevoir la charge 6 s a l'avance et ajouter un serveur AVANT la saturation.
   Activee avec LB_PREDICT=1.
-- LB_ALGO=rr (Round-Robin, defaut) ou LB_ALGO=least (le moins charge)
+- LB_ALGO=rr (Round-Robin, defaut), wrr (Round-Robin pondere par la capacite)
+  ou least (le moins charge, rapporte a sa capacite)
+- LB_CAPA=10,10,20,20 : capacite de chaque serveur en Mbit/s (topo.py la lit sur :8000)
+- Cycle de vie des serveurs : l'auto-scaling demande le demarrage d'un serveur
+  (lb_server_should_run), topo.py lance son service web et iperf, et le serveur
+  n'entre dans le pool qu'une fois son health check UP. Un serveur retire finit ses
+  connexions en cours (vidage) avant d'etre arrete.
+- Panne : un serveur qui ne repond plus (health check, ou port coupe signale par
+  OpenFlow PortStatus) est retire du pool, ses regles sont effacees, et un autre
+  serveur est demarre s'il en reste moins de LB_MIN disponibles.
 - Observabilite : pertes de paquets (port stats), health check HTTP de chaque
   serveur (via l'interface mon de topo.py) et compteur des decisions d'auto-scaling.
 """
@@ -34,8 +43,10 @@ VIP = '10.0.0.100'
 VMAC = '00:00:00:00:00:64'              # adresse MAC "virtuelle" de la VIP
 SERVER_SWITCH = 4                       # s4 porte les serveurs
 UPLINK = 1                              # port de s4 vers le coeur s1
+_CAPA = [float(c) for c in os.environ.get('LB_CAPA', '10,10,10,10').split(',') if c.strip()]
 SERVERS = [{'name': f'srv{i}', 'ip': f'10.0.0.{10 + i}',
-            'mac': f'00:00:00:00:01:{i:02x}', 'port': i + 1}
+            'mac': f'00:00:00:00:01:{i:02x}', 'port': i + 1,
+            'capa': _CAPA[i - 1] if i <= len(_CAPA) else 10.0}   # capacite en Mbit/s
            for i in range(1, N_SERVEURS + 1)]
 VIP_PATH = {1: 3, 2: 1, 3: 1}           # switch -> port vers s4
 IDLE_TIMEOUT = 10                       # regle effacee apres 10 s sans trafic
@@ -44,7 +55,6 @@ MONITOR_INTERVAL = 2                    # secondes entre deux mesures
 
 # ---------- auto-scaling ----------
 MIN_ACTIVE = int(os.environ.get('LB_MIN', 2))   # serveurs actifs au demarrage
-CAPACITY_MBPS = 10.0                    # capacite d'un serveur (lien 10 Mbit/s)
 SCALE_UP = 0.80                         # au-dessus de 80 % : on ajoute un serveur
 SCALE_DOWN = 0.20                       # en dessous de 20 % ...
 DOWN_DELAY = 10                         # ... pendant 10 s : on en retire un
@@ -65,11 +75,16 @@ M_REQ = Counter('lb_requests_total', 'Connexions attribuees a chaque serveur', [
 M_ACTIVE = Gauge('lb_active_servers', 'Nombre de serveurs actifs (auto-scaling)')
 M_UTIL = Gauge('lb_utilization', 'Charge moyenne des serveurs actifs (0 a 1)')
 M_PRED = Gauge('lb_predicted_utilization', 'Charge prevue dans HORIZON s (0 a 1)')
-M_POOL = Gauge('lb_server_in_pool', '1 = serveur actif (utilise par le load balancer), 0 = en reserve',
+M_POOL = Gauge('lb_server_in_pool', '1 = serveur dans le pool (recoit de nouvelles connexions)',
                ['server'])
+M_STATE = Gauge('lb_server_state',
+                'Etat : 0 arrete, 1 demarrage, 2 actif, 3 vidage, 4 en panne', ['server'])
+M_RUN = Gauge('lb_server_should_run', '1 = le serveur doit tourner (lu par topo.py)', ['server'])
+M_SUTIL = Gauge('lb_server_utilization', 'Debit du serveur / sa capacite (0 a 1)', ['server'])
+M_FAIL = Counter('lb_failovers_total', 'Pannes detectees (serveur retire du pool)', ['server'])
 M_INFO = Gauge('lb_info', 'Configuration du load balancer', ['algo', 'prediction'])
 M_MAX = Gauge('lb_max_servers', 'Nombre maximum de serveurs (LB_MAX)')
-M_CAP = Gauge('lb_server_capacity_mbps', "Capacite d'un serveur (Mbit/s)")
+M_CAP = Gauge('lb_server_capacity_mbps', "Capacite du serveur (Mbit/s)", ['server'])
 # pertes de paquets, lues dans les statistiques de port OpenFlow de s4
 M_PKTS = Counter('lb_port_packets_total', 'Paquets passes sur le port du serveur',
                  ['server', 'direction'])
@@ -90,16 +105,17 @@ M_SCALE = Counter('lb_scaling_decisions_total', "Decisions d'auto-scaling",
 
 # on cree les series a 0 des le depart (sinon elles n'apparaissent qu'au 1er evenement)
 M_MAX.set(N_SERVEURS)
-M_INFO.labels(algo={'rr': 'Round-Robin', 'least': 'moins charge'}.get(ALGO, ALGO),
+M_INFO.labels(algo={'rr': 'Round-Robin', 'wrr': 'RR pondere', 'least': 'moins charge'}.get(ALGO, ALGO),
               prediction='oui' if PREDICT else 'non').set(1)
-M_CAP.set(CAPACITY_MBPS)
 for _s in SERVERS:
+    M_CAP.labels(server=_s['name']).set(_s['capa'])
+    M_FAIL.labels(server=_s['name'])
     for _d in ('rx', 'tx'):
         for _m in (M_PKTS, M_DROP, M_ERR):
             _m.labels(server=_s['name'], direction=_d)
     M_HC_FAIL.labels(server=_s['name'])
     M_UP.labels(server=_s['name']).set(0)
-for _d, _c in (('up', 'charge'), ('up', 'prediction'), ('down', 'charge')):
+for _d, _c in (('up', 'charge'), ('up', 'prediction'), ('up', 'panne'), ('down', 'charge')):
     M_SCALE.labels(direction=_d, cause=_c)
 
 
@@ -114,9 +130,12 @@ class LoadBalancer(app_manager.RyuApp):
         self.prev_bytes = {}
         self.prev_ports = {}            # port -> compteurs precedents (paquets, pertes, erreurs)
         self.health = {s['name']: None for s in SERVERS}   # None = pas encore teste
+        self.hc_seen = False            # au moins un health check reussi (interface mon presente)
+        self.failed = set()             # serveurs en panne
+        self.wrr_current = {s['name']: 0.0 for s in SERVERS}   # Round-Robin pondere
         self.sessions = {}              # (ip client, port client) -> (serveur, heure)
         self.load = {s['name']: {'mbps': 0.0, 'conn': 0} for s in SERVERS}
-        self.active = MIN_ACTIVE        # nombre de serveurs actifs
+        self.active = MIN_ACTIVE        # nombre de serveurs demandes (srv1 .. srvN)
         self.util = 0.0
         self.pred = 0.0
         self.history = deque(maxlen=HISTORY)   # (heure, debit total en Mbit/s)
@@ -128,8 +147,9 @@ class LoadBalancer(app_manager.RyuApp):
         for srv in SERVERS:
             hub.spawn(self.health_check, srv)
         self.logger.info("Load balancer demarre, algorithme : %s, %d serveurs actifs sur %d, "
-                         "prediction : %s, metriques sur :8000", ALGO, self.active, N_SERVEURS,
-                         "OUI" if PREDICT else "non")
+                         "prediction : %s, capacites : %s Mbit/s, metriques sur :8000", ALGO,
+                         self.active, N_SERVEURS, "OUI" if PREDICT else "non",
+                         "/".join(f"{s['capa']:g}" for s in SERVERS))
 
     def serve_metrics(self):
         """Publie les metriques Prometheus sur le port 8000 (serveur web de Ryu)."""
@@ -197,12 +217,29 @@ class LoadBalancer(app_manager.RyuApp):
         rep.serialize()
         self.send_packet(dp, ofp.OFPP_CONTROLLER, [parser.OFPActionOutput(in_port)], rep.data)
 
-    # ---------- choix du serveur (parmi les serveurs actifs) ----------
+    # ---------- pool : serveurs demandes, demarres et en bonne sante ----------
+    def desired(self, srv):
+        return SERVERS.index(srv) < self.active
+
+    def pool(self):
+        wanted = SERVERS[:self.active]
+        if not self.hc_seen:            # pas de health check possible (sans l'interface mon)
+            return wanted
+        return [s for s in wanted if self.health[s['name']] and s['name'] not in self.failed]
+
+    # ---------- choix du serveur (parmi le pool) ----------
     def choose_server(self):
-        pool = SERVERS[:self.active]
-        if ALGO == 'least':
-            return min(pool, key=lambda s: (self.load[s['name']]['conn'],
-                                            self.load[s['name']]['mbps']))
+        pool = self.pool() or SERVERS[:self.active]
+        if ALGO == 'least':             # le moins charge, rapporte a sa capacite
+            return min(pool, key=lambda s: (self.load[s['name']]['conn'] / s['capa'],
+                                            self.load[s['name']]['mbps'] / s['capa']))
+        if ALGO == 'wrr':               # Round-Robin pondere "lisse" (comme nginx)
+            total = sum(s['capa'] for s in pool)
+            for s in pool:
+                self.wrr_current[s['name']] += s['capa']
+            srv = max(pool, key=lambda s: self.wrr_current[s['name']])
+            self.wrr_current[srv['name']] -= total
+            return srv
         srv = pool[self.rr_index % len(pool)]
         self.rr_index += 1
         return srv
@@ -268,8 +305,8 @@ class LoadBalancer(app_manager.RyuApp):
     # ---------- auto-scaling ----------
     def autoscale(self):
         now = time.time()
-        pool = SERVERS[:self.active]
-        capacity = len(pool) * CAPACITY_MBPS
+        pool = self.pool() or SERVERS[:self.active]
+        capacity = sum(s['capa'] for s in pool)
         total = sum(v['mbps'] for v in self.load.values())     # demande totale mesuree
         self.util = sum(self.load[s['name']]['mbps'] for s in pool) / capacity
         self.history.append((now, total))
@@ -280,9 +317,22 @@ class LoadBalancer(app_manager.RyuApp):
         # charge utilisee pour decider : actuelle, ou la plus haute entre actuelle et prevue
         decision = max(self.util, self.pred) if PREDICT else self.util
         if now - self.last_scale < COOLDOWN:
+            self.publish_pool()
             return
 
-        if decision > SCALE_UP and self.active < N_SERVEURS:
+        starting = [s for s in SERVERS[:self.active]
+                    if not self.health[s['name']] and s['name'] not in self.failed]
+        if (self.hc_seen and len(pool) < MIN_ACTIVE and not starting
+                and self.active < N_SERVEURS):
+            # panne : il reste moins de MIN_ACTIVE serveurs disponibles, on en demarre un autre
+            self.active += 1
+            self.last_scale = now
+            self.low_since = None
+            M_SCALE.labels(direction='up', cause='panne').inc()
+            self.logger.info("%s  >>> AUTO-SCALING : %d serveur(s) disponible(s) apres une panne "
+                             "-> demarrage de %s", time.strftime('%H:%M:%S'), len(pool),
+                             SERVERS[self.active - 1]['name'])
+        elif decision > SCALE_UP and self.active < N_SERVEURS:
             self.active += 1
             self.last_scale = now
             self.low_since = None
@@ -292,7 +342,7 @@ class LoadBalancer(app_manager.RyuApp):
             self.logger.info("%s  >>> AUTO-SCALING : charge %.0f %%, prevue %.0f %% (%s) -> ajout de %s "
                              "(%d actifs)", time.strftime('%H:%M:%S'), self.util * 100,
                              self.pred * 100, cause, SERVERS[self.active - 1]['name'], self.active)
-        elif decision < SCALE_DOWN and self.active > MIN_ACTIVE:
+        elif decision < SCALE_DOWN and self.active > MIN_ACTIVE and len(pool) > MIN_ACTIVE:
             if self.low_since is None:
                 self.low_since = now
             elif now - self.low_since >= DOWN_DELAY:
@@ -301,16 +351,88 @@ class LoadBalancer(app_manager.RyuApp):
                 self.last_scale = now
                 self.low_since = None
                 M_SCALE.labels(direction='down', cause='charge').inc()
-                self.logger.info("%s  <<< AUTO-SCALING : charge %.0f %% -> retrait de %s (%d actifs)",
+                self.failed.discard(removed)
+                self.logger.info("%s  <<< AUTO-SCALING : charge %.0f %% -> retrait de %s (%d actifs), "
+                                 "il s'arretera apres ses connexions en cours",
                                  time.strftime('%H:%M:%S'), self.util * 100, removed, self.active)
         else:
             self.low_since = None
         self.publish_pool()
 
+    def state(self, srv):
+        """0 arrete, 1 demarrage, 2 actif, 3 vidage (retire, finit ses connexions), 4 en panne."""
+        name = srv['name']
+        if not self.desired(srv):
+            return 3 if self.load[name]['conn'] > 0 else 0
+        if name in self.failed:
+            return 4
+        return 2 if (self.health[name] or not self.hc_seen) else 1
+
     def publish_pool(self):
         M_ACTIVE.set(self.active)
-        for i, srv in enumerate(SERVERS):
-            M_POOL.labels(server=srv['name']).set(1 if i < self.active else 0)
+        pool = self.pool()
+        for srv in SERVERS:
+            st = self.state(srv)
+            if st == 0 and self.health[srv['name']]:
+                # serveur arrete par topo.py : il devra repasser le health check s'il redemarre
+                self.health[srv['name']] = None
+            M_POOL.labels(server=srv['name']).set(1 if srv in pool else 0)
+            M_STATE.labels(server=srv['name']).set(st)
+            # topo.py fait tourner le serveur s'il est demande, ou s'il finit ses connexions
+            M_RUN.labels(server=srv['name']).set(1 if self.desired(srv) or st == 3 else 0)
+
+    # ---------- panne d'un serveur ----------
+    def server_down(self, srv, cause):
+        """Retire un serveur du pool : ses regles sur s4 et ses sessions sont effacees,
+        les nouvelles connexions vont vers les autres serveurs."""
+        name = srv['name']
+        if name in self.failed or not self.desired(srv):
+            return
+        self.failed.add(name)
+        M_FAIL.labels(server=name).inc()
+        self.logger.info("%s  !!! PANNE : %s (%s) -> retire du load balancer",
+                         time.strftime('%H:%M:%S'), name, cause)
+        for k in [k for k, v in self.sessions.items() if v[0] is srv]:
+            del self.sessions[k]
+        dp = self.datapaths.get(SERVER_SWITCH)
+        if dp is not None:
+            parser, ofp = dp.ofproto_parser, dp.ofproto
+            idx = SERVERS.index(srv)
+            # regles aller (cookie = numero du serveur) et regles retour (entree par son port)
+            dp.send_msg(parser.OFPFlowMod(datapath=dp, cookie=idx + 1, cookie_mask=0xffffffffffffffff,
+                                          table_id=0, command=ofp.OFPFC_DELETE,
+                                          out_port=ofp.OFPP_ANY, out_group=ofp.OFPG_ANY,
+                                          match=parser.OFPMatch()))
+            dp.send_msg(parser.OFPFlowMod(datapath=dp, table_id=0, command=ofp.OFPFC_DELETE,
+                                          out_port=ofp.OFPP_ANY, out_group=ofp.OFPG_ANY,
+                                          match=parser.OFPMatch(in_port=srv['port'])))
+        self.publish_pool()
+
+    def server_back(self, srv):
+        if srv['name'] in self.failed:
+            self.failed.discard(srv['name'])
+            self.logger.info("%s  +++ %s repond de nouveau -> remis dans le pool",
+                             time.strftime('%H:%M:%S'), srv['name'])
+        self.publish_pool()
+
+    @set_ev_cls(ofp_event.EventOFPPortStatus, MAIN_DISPATCHER)
+    def port_status(self, ev):
+        """Le switch previent le controleur quand un port change d'etat (lien coupe) :
+        detection immediate, sans attendre le health check."""
+        msg = ev.msg
+        if msg.datapath.id != SERVER_SWITCH:
+            return
+        ofp = msg.datapath.ofproto
+        srv = next((s for s in SERVERS if s['port'] == msg.desc.port_no), None)
+        if srv is None:
+            return
+        down = bool(msg.desc.state & ofp.OFPPS_LINK_DOWN or msg.desc.config & ofp.OFPPC_PORT_DOWN)
+        self.logger.info("%s  PORT STATUS : port %d de s4 (%s) %s", time.strftime('%H:%M:%S'),
+                         srv['port'], srv['name'], "DOWN" if down else "UP")
+        if down:
+            self.health[srv['name']] = False
+            M_UP.labels(server=srv['name']).set(0)
+            self.server_down(srv, "lien coupe, OpenFlow PortStatus")
 
     # ---------- health check HTTP ----------
     def health_check(self, srv):
@@ -332,11 +454,19 @@ class LoadBalancer(app_manager.RyuApp):
                 M_LAT.labels(server=name).set(latency)
             else:
                 M_HC_FAIL.labels(server=name).inc()
-            if ok != self.health[name]:   # on n'ecrit dans le journal que les changements
+            prev = self.health[name]
+            if ok != prev:   # on n'ecrit dans le journal que les changements
                 self.logger.info("%s  HEALTH CHECK : %s %s%s", time.strftime('%H:%M:%S'), name,
                                  "UP" if ok else "DOWN",
                                  f" ({latency * 1000:.0f} ms)" if ok else "")
                 self.health[name] = ok
+                if ok:
+                    self.hc_seen = True
+                    self.server_back(srv)
+                elif prev:
+                    self.server_down(srv, "health check HTTP en echec")
+                else:
+                    self.publish_pool()
             hub.sleep(max(0.0, HC_INTERVAL - latency))
 
     # ---------- surveillance ----------
@@ -368,6 +498,7 @@ class LoadBalancer(app_manager.RyuApp):
             mbps = (total - prev) * 8 / MONITOR_INTERVAL / 1e6
             self.load[name]['mbps'] = mbps
             M_MBPS.labels(server=name).set(mbps)
+            M_SUTIL.labels(server=name).set(mbps / SERVERS[st.port_no - 2]['capa'])
             self.update_losses(name, st)
         self.autoscale()
 
@@ -399,7 +530,7 @@ class LoadBalancer(app_manager.RyuApp):
             self.load[name]['conn'] = n
             M_CONN.labels(server=name).set(n)
         if any(v['conn'] or v['mbps'] > 0.01 for v in self.load.values()):
-            self.logger.info("[%d actifs, charge %3.0f %%, prevue %3.0f %%] "
-                             % (self.active, self.util * 100, self.pred * 100) +
+            self.logger.info("[%d actifs, %d dans le pool, charge %3.0f %%, prevue %3.0f %%] "
+                             % (self.active, len(self.pool()), self.util * 100, self.pred * 100) +
                              " | ".join(f"{n} {v['mbps']:5.2f} Mbit/s {v['conn']} cx"
                                         for n, v in self.load.items()))

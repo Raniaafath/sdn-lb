@@ -23,6 +23,11 @@ stat_opts = {"colorMode": "background", "graphMode": "area", "reduceOptions": {"
 ts = lambda extra=None: dict({"custom": {"lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, **(extra or {}))
 row = lambda title, y: (pid.__setitem__(0, pid[0] + 1) or {"id": pid[0], "type": "row", "title": title, "collapsed": False, "gridPos": {"x": 0, "y": y, "w": 24, "h": 1}, "panels": []})
 
+STATE_MAP = [{"type": "value", "options": {
+    "0": {"text": "arrete", "color": "#555555"}, "1": {"text": "demarrage", "color": "blue"},
+    "2": {"text": "actif", "color": "green"}, "3": {"text": "vidage", "color": "orange"},
+    "4": {"text": "EN PANNE", "color": "red"}}}]
+
 P = []
 P.append(row("Vue d'ensemble", 0))
 P.append(panel("stat", "Controleur", 0, 1, 4, 4, [t('up{job="sdn-lb"}', "")],
@@ -43,18 +48,21 @@ P.append(panel("stat", "Decisions d'auto-scaling", 20, 1, 4, 4,
    opts=dict(stat_opts, graphMode="none", textMode="value_and_name")))
 
 P.append(row("Charge", 5))
-P.append(panel("timeseries", "Debit par serveur", 0, 6, 12, 9, [t("lb_server_throughput_mbps", "{{server}}")],
-   "Mesure toutes les 2 s dans les statistiques de port OpenFlow de s4. Ligne rouge : 80 % de 10 Mbit/s",
-   unit="Mbits", fc=ts({"min": 0, "softMax": 10, "thresholds": thr((None, "transparent"), (8, "red")),
+P.append(panel("timeseries", "Debit par serveur", 0, 6, 8, 9, [t("lb_server_throughput_mbps", "{{server}}")],
+   "Mesure toutes les 2 s dans les statistiques de port OpenFlow de s4",
+   unit="Mbits", fc=ts({"min": 0, "softMax": 10})))
+P.append(panel("timeseries", "Charge par serveur", 8, 6, 8, 9, [t("lb_server_utilization", "{{server}}")],
+   "Debit / capacite du serveur (10 ou 20 Mbit/s). Ligne rouge : 80 %, seuil de saturation",
+   unit="percentunit", fc=ts({"min": 0, "softMax": 1, "thresholds": thr((None, "transparent"), (0.8, "red")),
    "custom": {"lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "thresholdsStyle": {"mode": "line+area"}}})))
-P.append(panel("timeseries", "Charge actuelle et charge prevue", 12, 6, 12, 9,
+P.append(panel("timeseries", "Charge actuelle et charge prevue", 16, 6, 8, 9,
    [t("lb_utilization", "actuelle"), t("lb_predicted_utilization", "prevue (+6 s)", i=1)],
    "Au-dessus de 80 % : ajout d'un serveur. Sous 20 % pendant 10 s : retrait.",
    unit="percentunit", fc=ts({"min": 0, "softMax": 1, "thresholds": thr((None, "transparent"), (0.2, "transparent"), (0.8, "red")),
    "custom": {"lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "thresholdsStyle": {"mode": "dashed"}}}),
    overrides=[{"matcher": {"id": "byName", "options": "prevue (+6 s)"}, "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}]}]))
-P.append(panel("timeseries", "Serveurs actifs", 0, 15, 12, 7, [t("lb_active_servers", "actifs"), t("lb_max_servers", "maximum", i=1)],
-   "Les marques verticales sont les decisions d'auto-scaling", fc=ts({"min": 0, "max": 5, "decimals": 0,
+P.append(panel("timeseries", "Serveurs actifs", 0, 15, 12, 7, [t("lb_active_servers", "demandes"), t("sum(lb_server_in_pool)", "dans le pool", i=2), t("lb_max_servers", "maximum", i=1)],
+   "demandes = decision de l'auto-scaling ; dans le pool = demarres et UP. L'ecart montre le temps de demarrage ou une panne", fc=ts({"min": 0, "max": 5, "decimals": 0,
    "custom": {"lineWidth": 2, "fillOpacity": 20, "showPoints": "never", "lineInterpolation": "stepAfter"}}),
    overrides=[{"matcher": {"id": "byName", "options": "maximum"}, "properties": [{"id": "custom.fillOpacity", "value": 0}, {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}}, {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}]))
 P.append(panel("timeseries", "Connexions actives par serveur", 12, 15, 12, 7, [t("lb_server_active_connections", "{{server}}")],
@@ -62,9 +70,9 @@ P.append(panel("timeseries", "Connexions actives par serveur", 12, 15, 12, 7, [t
    "custom": {"lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "stacking": {"mode": "normal"}}})))
 
 P.append(row("Sante des serveurs", 22))
-P.append(panel("state-timeline", "Health check HTTP", 0, 23, 12, 7, [t("lb_server_up", "{{server}}")],
-   "GET http://10.0.0.1X/ toutes les 2 s depuis l'interface mon (10.0.0.200)",
-   fc={"thresholds": thr((None, "red"), (1, "green")), "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}]},
+P.append(panel("state-timeline", "Etat des serveurs", 0, 23, 12, 7, [t("lb_server_state", "{{server}}")],
+   "arrete -> demarrage (topo.py lance le service) -> actif (health check UP) -> vidage (retire, finit ses connexions) -> arrete. EN PANNE : ne repond plus",
+   fc={"thresholds": thr((None, "#555555")), "mappings": STATE_MAP},
    opts={"showValue": "never", "mergeValues": True}))
 P.append(panel("timeseries", "Temps de reponse HTTP", 12, 23, 12, 7, [t("lb_server_http_latency_seconds and lb_server_up == 1", "{{server}}")],
    "Augmente quand le lien du serveur est sature", unit="s", fc=ts({"min": 0, "softMax": 0.05})))
@@ -119,29 +127,31 @@ for k, (lab, fld) in enumerate([("Algorithme", "algo"), ("Prediction", "predicti
 for i in range(1, 5):
     y = 8 + 80 * (i - 1)
     E.append({"type": "server", "name": f"srv{i}-icone",
-              "config": {"type": "Single", "statusColor": {"field": f"srv{i} actif", "fixed": "#808080"},
+              "config": {"type": "Single", "statusColor": {"field": f"srv{i} etat", "fixed": "#808080"},
                          "bulbColor": {"field": f"srv{i} up", "fixed": "#808080"},
                          "blinkRate": {"field": f"srv{i} debit", "fixed": 0, "min": 0, "max": 4}},
               "constraint": {"horizontal": "left", "vertical": "top"},
               "placement": {"left": 590, "top": y, "width": 55, "height": 66, "rotation": 0},
               "background": {"color": {"fixed": "transparent"}}, "border": {"color": {"fixed": "transparent"}, "width": 0}})
-    E.append(el("text", f"srv{i}-nom", 650, y + 4, 90, 28, f"srv{i}", size=16, align="left"))
-    E.append(el("text", f"srv{i}-ip", 650, y + 36, 90, 26, f"10.0.0.{10 + i}", size=12, color="#bbbbbb", align="left"))
-    E.append(el("rectangle", f"srv{i}-etat", 740, y + 4, 100, 28, field=f"srv{i} actif", bg_field=f"srv{i} actif", size=13))
+    E.append(el("text", f"srv{i}-nom", 650, y + 4, 90, 28, f"srv{i} (.{10 + i})", size=14, align="left"))
+    E.append(el("rectangle", f"srv{i}-capa", 650, y + 36, 85, 26, field=f"srv{i} capa", size=12, color="#bbbbbb", align="left"))
+    E.append(el("rectangle", f"srv{i}-etat", 740, y + 4, 100, 28, field=f"srv{i} etat", bg_field=f"srv{i} etat", size=13))
     E.append(el("rectangle", f"srv{i}-sante", 740, y + 36, 100, 28, field=f"srv{i} up", bg_field=f"srv{i} up", size=13))
-    E.append(el("rectangle", f"srv{i}-debit", 850, y + 4, 140, 28, field=f"srv{i} debit", bg_field=f"srv{i} debit", size=13))
+    E.append(el("rectangle", f"srv{i}-debit", 850, y + 4, 140, 28, field=f"srv{i} debit", bg_field=f"srv{i} charge", size=13))
     E.append(el("rectangle", f"srv{i}-cx", 850, y + 36, 140, 28, field=f"srv{i} cx", bg="#2c3235", size=13))
 
 def ov(regex, props):
     return {"matcher": {"id": "byRegexp", "options": regex}, "properties": props}
 canvas_overrides = [
-    ov(".* debit", [{"id": "unit", "value": "Mbits"}, {"id": "decimals", "value": 2},
-                    {"id": "thresholds", "value": thr((None, "green"), (6, "orange"), (8, "red"))},
+    ov(".* debit", [{"id": "unit", "value": "Mbits"}, {"id": "decimals", "value": 2}]),
+    ov(".* charge", [{"id": "thresholds", "value": thr((None, "green"), (0.6, "orange"), (0.8, "red"))},
+                     {"id": "color", "value": {"mode": "thresholds"}}]),
+    ov(".* capa", [{"id": "unit", "value": "suffix: Mbit/s max"}, {"id": "decimals", "value": 0}]),
+    ov(".* actif", [{"id": "thresholds", "value": thr((None, "#555555"), (1, "green"))},
                     {"id": "color", "value": {"mode": "thresholds"}}]),
-    ov(".* actif", [{"id": "mappings", "value": [{"type": "value", "options": {
-                        "0": {"text": "en reserve", "color": "#555555"}, "1": {"text": "actif", "color": "green"}}}]},
-                    {"id": "color", "value": {"mode": "thresholds"}},
-                    {"id": "thresholds", "value": thr((None, "#555555"), (1, "green"))}]),
+    ov(".* etat", [{"id": "mappings", "value": STATE_MAP},
+                   {"id": "color", "value": {"mode": "thresholds"}},
+                   {"id": "thresholds", "value": thr((None, "#555555"))}]),
     ov(".* up", [{"id": "mappings", "value": [{"type": "value", "options": {
                     "0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}]},
                  {"id": "color", "value": {"mode": "thresholds"}},
@@ -151,15 +161,19 @@ canvas_overrides = [
 ]
 pid[0] += 1
 canvas = {"id": pid[0], "type": "canvas", "title": "Schema du load balancer",
-  "description": "Couleur du serveur : gris = en reserve, vert = actif. Voyant : vert = health check UP, rouge = DOWN. "
-                 "Le voyant clignote plus vite quand le debit monte. Fleche plus epaisse = plus de connexions.",
+  "description": "Etat du serveur : arrete (gris), demarrage (bleu), actif (vert), vidage (orange), en panne (rouge). "
+                 "Voyant : health check UP (vert) ou DOWN (rouge), il clignote plus vite quand le debit monte. "
+                 "Fleche verte = serveur dans le pool, plus epaisse = plus de connexions. Couleur du debit = charge / capacite.",
   "datasource": DS, "gridPos": {"x": 0, "y": 6, "w": 16, "h": 12},
   "targets": [t("lb_server_throughput_mbps", "{{server}} debit"),
               t("lb_server_active_connections", "{{server}} cx", i=1),
               t("lb_server_in_pool", "{{server}} actif", i=2),
               t("lb_server_up", "{{server}} up", i=3),
               t("lb_active_servers", "actifs", i=4),
-              dict(t("lb_info", "", i=5), format="table", instant=True)],
+              dict(t("lb_info", "", i=5), format="table", instant=True),
+              t("lb_server_state", "{{server}} etat", i=6),
+              t("lb_server_utilization", "{{server}} charge", i=7),
+              t("lb_server_capacity_mbps", "{{server}} capa", i=8)],
   "fieldConfig": {"defaults": {}, "overrides": canvas_overrides},
   "options": {"inlineEditing": False, "showAdvancedTypes": True, "panZoom": False, "zoomToContent": True,
               "infinitePan": False, "tooltip": {"mode": "none"},
@@ -169,7 +183,7 @@ canvas = {"id": pid[0], "type": "canvas", "title": "Schema du load balancer",
 
 pie = panel("piechart", "Repartition des connexions", 16, 6, 8, 12,
    [t("sum by (server) (increase(lb_requests_total[$__range]))", "{{server}}")],
-   "Nouvelles connexions attribuees a chaque serveur sur la periode affichee (Round-Robin : parts egales entre serveurs actifs)",
+   "Nouvelles connexions attribuees a chaque serveur sur la periode affichee. Round-Robin : parts egales ; RR pondere : parts proportionnelles a la capacite",
    fc={"decimals": 0}, opts={"pieType": "donut", "reduceOptions": {"calcs": ["lastNotNull"]},
         "legend": {"displayMode": "table", "placement": "right", "values": ["value", "percent"]},
         "displayLabels": ["percent"], "tooltip": {"mode": "single"}})
@@ -187,7 +201,9 @@ dash = {
   "annotations": {"list": [
     {"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"}, "enable": True, "hide": True, "iconColor": "rgba(0, 211, 255, 1)", "name": "Annotations & Alerts", "type": "dashboard"},
     {"datasource": DS, "enable": True, "iconColor": "purple", "name": "Auto-scaling",
-     "expr": "changes(lb_active_servers[4s]) > 0", "step": "2s", "titleFormat": "Auto-scaling", "textFormat": "nombre de serveurs actifs modifie"}]},
+     "expr": "changes(lb_active_servers[4s]) > 0", "step": "2s", "titleFormat": "Auto-scaling", "textFormat": "nombre de serveurs actifs modifie"},
+    {"datasource": DS, "enable": True, "iconColor": "red", "name": "Pannes",
+     "expr": "sum(increase(lb_failovers_total[4s])) > 0", "step": "2s", "titleFormat": "Panne", "textFormat": "serveur retire du pool"}]},
   "panels": P,
 }
 json.dump(dash, open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'dashboards', 'sdn-lb.json'), 'w'), indent=2, ensure_ascii=False)

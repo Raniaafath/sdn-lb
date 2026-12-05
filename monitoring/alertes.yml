@@ -5,8 +5,8 @@ groups:
   - name: sdn-lb
     rules:
       - alert: ServeurSature
-        # debit du serveur au-dessus de 80 % de sa capacite (10 Mbit/s)
-        expr: lb_server_throughput_mbps / scalar(lb_server_capacity_mbps) > 0.8
+        # debit du serveur au-dessus de 80 % de sa capacite (10 ou 20 Mbit/s)
+        expr: lb_server_utilization > 0.8
         for: 30s
         labels:
           severity: warning
@@ -32,14 +32,23 @@ groups:
         annotations:
           summary: "Le controleur Ryu (lb.py) ne repond plus"
 
-      - alert: ServeurDown
-        # health check HTTP en echec (serveur web arrete, ou reseau Mininet eteint)
-        expr: lb_server_up == 0 and on() up{job="sdn-lb"} == 1
-        for: 10s
+      - alert: ServeurEnPanne
+        # serveur utilise qui ne repond plus (health check, ou lien coupe) : retire du pool
+        expr: lb_server_state == 4
+        for: 4s
         labels:
           severity: critical
         annotations:
-          summary: "{{ $labels.server }} ne repond plus au health check HTTP"
+          summary: "{{ $labels.server }} est en panne : retire du load balancer"
+
+      - alert: ServeurNeDemarrePas
+        # serveur demande par l'auto-scaling mais toujours pas UP apres 20 s
+        expr: lb_server_state == 1
+        for: 20s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.server }} a ete demarre mais ne repond pas"
 
       - alert: PertesDePaquets
         expr: lb_packet_loss_ratio > 0.01
